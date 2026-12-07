@@ -24,6 +24,7 @@ struct Settings {
   std::vector<String> screenOrder = {"clock", "weather", "stocks", "movers", "markets", "games"};
   bool stocksEnabled = true;
   bool sparkline = true;         // stock screens: a chart of the session in the top-right corner
+  bool changeSwap = false;       // stock screens: the change slides from the percentage to the dollar amount
   bool sportsEnabled = true;
   bool clockEnabled = true;      // clock screen, once per rotation
   bool marketsEnabled = true;    // world markets open/closed screen, once per rotation

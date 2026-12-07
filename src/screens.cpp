@@ -98,7 +98,26 @@ static void drawSparkline(const StockQuote& q) {
   }
 }
 
-void drawStock(const StockQuote& q) {
+// The change row: the percentage, and the dollar change it can slide over to (points for an
+// index), both unsigned (the caret shows the direction), and the field they share: as wide
+// as the wider of the two.
+static const int CHANGE_X = LEFT + 9, SWAP_GAP = 4;
+struct ChangeRow { String pct, dollars; Font pf, df; int field; };
+static ChangeRow changeRow(const StockQuote& q) {
+  ChangeRow r;
+  int room = RIGHT + 1 - CHANGE_X;
+  r.pct = String(fabsf(q.changePct), 2) + "%";
+  r.pf = fitting(r.pct, room, labelFont());
+  r.pct = fit(r.pct, room, r.pf);
+  r.dollars = formatPrice(fabsf(q.change));
+  if (!q.symbol.startsWith("^") && textWidth("$" + r.dollars, labelFont()) <= room) r.dollars = "$" + r.dollars;
+  r.df = fitting(r.dollars, room, labelFont());
+  r.dollars = fit(r.dollars, room, r.df);
+  r.field = max(textWidth(r.pct, r.pf), textWidth(r.dollars, r.df));
+  return r;
+}
+
+void drawStock(const StockQuote& q, float swap) {
   clear();
   String label = q.label.length() ? q.label : q.symbol;
   label.toUpperCase();
@@ -126,17 +145,28 @@ void drawStock(const StockQuote& q) {
 
   uint16_t c = q.change > 0 ? Colors::Green : (q.change < 0 ? Colors::Red : Colors::Gray);
   // The caret and color show the direction, so the percentage carries no + or - sign.
-  if (q.change >= 0) triangleUp(LEFT, 24, c);
-  else triangleDown(LEFT, 23, c);
-  String pct = String(fabsf(q.changePct), 2) + "%";
-  int pctX = LEFT + 9;
-  Font pf = fitting(pct, RIGHT + 1 - pctX, labelFont());
+  ChangeRow r = changeRow(q);
   // The percentage is shown without its sign, so tell the roll what it really is: a loss
   // getting bigger rolls down, like the price.
   rollSign(q.change < 0 ? -1 : 1);
-  text(pctX, 22, fit(pct, RIGHT + 1 - pctX, pf), c, pf);
+  if (swap <= 0) {
+    text(CHANGE_X, 22, r.pct, c, r.pf);
+  } else {
+    // Both numbers slide left together inside the numbers' own field (as wide as the wider
+    // of the two): the percentage out of its left edge, the dollar change in at its right.
+    int dist = r.field + SWAP_GAP;
+    int shift = swap >= 1 ? dist : (int)lroundf(swap * dist);
+    if (shift < dist) text(CHANGE_X - shift, 22, r.pct, c, r.pf);
+    text(CHANGE_X - shift + dist, 22, r.dollars, c, r.df);
+    fillRect(0, 21, CHANGE_X, 9, 0);  // the caret is drawn after this
+    fillRect(CHANGE_X + r.field, 21, PANEL_W - CHANGE_X - r.field, 9, 0);
+  }
   rollSign(1);
+  if (q.change >= 0) triangleUp(LEFT, 24, c);
+  else triangleDown(LEFT, 23, c);
 }
+
+int stockSwapDistance(const StockQuote& q) { return changeRow(q).field + SWAP_GAP; }
 
 // ---------- clock ----------
 // ---------- holiday decorations ----------

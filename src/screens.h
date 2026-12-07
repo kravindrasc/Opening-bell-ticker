@@ -6,7 +6,12 @@
 #include "holidays.h"
 #include "movers.h"
 
-void drawStock(const StockQuote& q);
+// swap: the change row's slide from the percentage (0) to the dollar change (1), see
+// stockSwapDistance. Anything in between is part-way through the slide.
+void drawStock(const StockQuote& q, float swap = 0);
+// How far (in pixels) a stock's change row slides when it swaps from the percentage to the
+// dollar change, so the caller can time the slide at the scroll speed.
+int stockSwapDistance(const StockQuote& q);
 // Local time (12-hour) with AM/PM, and the date underneath. On a holiday it's decorated
 // (holidays.h); `animT` = seconds since the clock appeared, for the holiday's opening
 // animation (it plays for HOLIDAY_ANIM_MS; -1 = draw it still).

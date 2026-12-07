@@ -46,6 +46,11 @@ static const uint32_t ROLL_MS = 400;  // how long a changed number takes to roll
 static float clockAnimT = 0;
 // The movers tape: how far it has moved (pixels) and the length of one lap (from the last draw).
 static float moversOffset = 0;
+// Stocks with "show the dollar change too": how far the change row has slid from the
+// percentage (0) to the dollar change (1), and which stock that belongs to. Every other
+// card, including a stock about to scroll in, is drawn showing its percentage.
+static float changeSwap = 0;
+static String changeSwapKey;
 static int moversLap = 0;
 
 static Phase phase = Phase::Boot;
@@ -229,7 +234,7 @@ static void renderCard(const Card& c, Canvas* slide) {
       }
     } else {
       for (auto& q : dataStore.stocks) {
-        if (q.symbol == c.key) { StockQuote copy = q; unlockData(); drawStock(copy); drawn = true; break; }
+        if (q.symbol == c.key) { StockQuote copy = q; unlockData(); drawStock(copy, c.key == changeSwapKey ? changeSwap : 0); drawn = true; break; }
       }
     }
     if (!drawn) unlockData();
@@ -482,6 +487,7 @@ void loop() {
   bool scrollOn = settings.scrollEnabled;
   bool celebrateOn = settings.celebrate && settings.sportsEnabled;
   int speed = max(10, (int)settings.scrollSpeed);
+  bool swapOn = settings.changeSwap && settings.stocksEnabled;
   uint32_t version = dataStore.version;
   bool liveOnly = liveOnlyModeLocked();
   unlockData();
@@ -621,6 +627,38 @@ void loop() {
         drawnMinute = minute;
       }
 
+      // Stocks with the dollar change on: the change row swaps from the percentage to the
+      // dollar change once per turn, on this timeline of the stock's time on screen:
+      //   15% buffer | percentage | slide | dollar change | 15% buffer
+      // The slide moves at the scroll speed and sits in the middle, with the percentage and
+      // the dollar change sharing the rest equally, so it never moves while screens change.
+      bool isStock = !current.isGame && !current.key.isEmpty() && !current.key.startsWith("#");
+      int swapDist = 0;
+      if (isStock && swapOn && !blanked) {
+        lockData();
+        for (auto& q : dataStore.stocks) if (q.symbol == current.key) { swapDist = stockSwapDistance(q); break; }
+        unlockData();
+      }
+      if (swapDist > 0) {
+        float span = holdMs * 0.70f;                                    // between the two buffers
+        float slideMs = min(swapDist * 1000.0f / speed, span * 0.5f);
+        float start = holdMs * 0.5f - slideMs / 2;                      // centred in the hold
+        float s = constrain(((now - phaseStart) - start) / slideMs, 0.0f, 1.0f);
+        int px = (int)lroundf(s * swapDist);
+        bool sameStock = changeSwapKey == current.key;
+        changeSwapKey = current.key;
+        if (!sameStock || px != (int)lroundf(changeSwap * swapDist)) {
+          changeSwap = s;
+          if (sameStock && drawnAny && current.same(drawnCard)) {  // already on screen: just move it
+            renderCard(current, curSlide);
+            present(curSlide);
+          }
+        }
+      } else {
+        changeSwapKey = "";
+        changeSwap = 0;
+      }
+
       if (blanked || version != drawnVersion || minute != drawnMinute || look != drawnLook) drawCurrent();
       blanked = false;
       bool celebrating = cel.on && current.isGame && current.key == cel.event.eventId;
@@ -637,6 +675,7 @@ void loop() {
         upcoming = cardAfter(current);
         if (upcoming.same(current)) {  // only one item: nothing to scroll to
           phaseStart = now;
+          changeSwap = 0;  // its turn starts again on the percentage
           drawCurrent();
           break;
         }

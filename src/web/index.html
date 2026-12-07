@@ -196,6 +196,9 @@ body.drag-active { user-select: none; -webkit-user-select: none; }
         <div class="field" style="margin-top:8px"><label for="sparkline">Sparkline
           <div class="hint">A small chart of the trading session in the top-right corner: green or red with a soft fill while the market is open, blue (the last session) while it's closed. Off shows the moon while closed instead.</div></label>
           <div class="ctl"><label class="switch"><input type="checkbox" id="sparkline"><span></span></label></div></div>
+        <div class="field" style="margin-top:8px"><label for="changeSwap">Show the dollar change too
+          <div class="hint">Partway through each stock's turn, the change slides over from the percentage to the dollar amount (points for an index). It moves only while the stock is still on screen, never while the screens are changing.</div></label>
+          <div class="ctl"><label class="switch"><input type="checkbox" id="changeSwap"><span></span></label></div></div>
         <div class="field" style="margin-top:8px"><label for="finnhubKey">Finnhub API key <span class="badge">optional</span>
           <div class="hint">Backup stock source if Yahoo stops working.</div></label>
           <div class="ctl"><input type="password" id="finnhubKey" autocomplete="off"></div></div>
@@ -465,7 +468,7 @@ function renderSummaries() {
   const zone = ZONES.find(([v]) => v === cfg.tz)?.[1] || cfg.tz;
   $('clockSummary').textContent = `12-hour · ${zone}`;
   $('stocksSummary').textContent = (cfg.stocks.length ? plural(cfg.stocks.length, 'symbol', 'symbols') : 'No symbols yet') +
-    (cfg.sparkline ? ' · sparklines' : '');
+    (cfg.sparkline ? ' · sparklines' : '') + (cfg.changeSwap ? ' · % and $' : '');
   const extras = [cfg.weatherHours && 'next hours', cfg.weatherDays && '3-day'].filter(Boolean);
   $('weatherSummary').textContent = (cfg.weatherPlace || 'No location yet') + (cfg.weatherCelsius ? ' · °C' : ' · °F') +
     (extras.length ? ' · ' + extras.join(', ') : '');
@@ -737,7 +740,7 @@ async function searchPlaces() {
 function syncScroll() { $('speedField').style.opacity = cfg.scrollEnabled ? 1 : .45; }
 // A move covers the panel width plus the gap between slides (64 + 4 pixels).
 function scrollLabel(speed) { return (68 / speed).toFixed(1) + ' s'; }
-['stocksEnabled', 'sparkline', 'sportsEnabled', 'clockEnabled', 'weatherEnabled', 'weatherHours', 'weatherDays', 'marketsEnabled', 'marketsWhenUsClosed', 'moversEnabled', 'focusLive', 'nightEnabled', 'scrollEnabled', 'celebrate', 'autoUpdate'].forEach(bindToggle);
+['stocksEnabled', 'sparkline', 'changeSwap', 'sportsEnabled', 'clockEnabled', 'weatherEnabled', 'weatherHours', 'weatherDays', 'marketsEnabled', 'marketsWhenUsClosed', 'moversEnabled', 'focusLive', 'nightEnabled', 'scrollEnabled', 'celebrate', 'autoUpdate'].forEach(bindToggle);
 $('scrollEnabled').addEventListener('change', syncScroll);
 bindNumber('rotateSeconds');
 $('scrollSpeed').addEventListener('input', () => {
@@ -786,7 +789,7 @@ for (let h = 0; h < 24; h++) {
 ZONES.forEach(([v, l]) => $('tz').append(new Option(l, v)));
 
 function fillForm() {
-  ['stocksEnabled', 'sparkline', 'sportsEnabled', 'clockEnabled', 'weatherEnabled', 'weatherHours', 'weatherDays', 'marketsEnabled', 'marketsWhenUsClosed', 'moversEnabled', 'focusLive', 'nightEnabled', 'scrollEnabled', 'celebrate', 'autoUpdate'].forEach(id => $(id).checked = !!cfg[id]);
+  ['stocksEnabled', 'sparkline', 'changeSwap', 'sportsEnabled', 'clockEnabled', 'weatherEnabled', 'weatherHours', 'weatherDays', 'marketsEnabled', 'marketsWhenUsClosed', 'moversEnabled', 'focusLive', 'nightEnabled', 'scrollEnabled', 'celebrate', 'autoUpdate'].forEach(id => $(id).checked = !!cfg[id]);
   $('moversStyle').value = String(cfg.moversStyle ?? 0);
   $('moversCount').value = String(cfg.moversCount ?? 10);
   ['brightness', 'rotateSeconds', 'scrollSpeed', 'nightBrightness', 'nightStart', 'nightEnd', 'boldText'].forEach(id => $(id).value = cfg[id]);

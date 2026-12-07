@@ -152,6 +152,14 @@ The page has two parts: **Screens**, one expandable card per kind of screen, and
 
 - **Clock:** the local time (12-hour, big digits) and the date, once per rotation. It updates while it's on screen when the minute changes. On holidays it dresses up (see *Holiday clocks* below); **Preview a holiday** shows any of them on the ticker right away.
 - **Stocks & indices:** add any Yahoo Finance symbol (`AAPL`, `SPY`, `^GSPC`, `BTC-USD`), set a short label for the panel, and reorder. Live prices show next to each symbol. The optional Finnhub API key (a backup stock source) is here too.
+  - **Show the dollar change too** (off by default): partway through each stock's turn on screen, the change slides over from the percentage to the dollar change (points for an index such as `^GSPC`). The slide stays inside the space the numbers already take up: the percentage leaves at its left edge and the dollar change comes in at its right. The slide is timed from the screen's rotation time, so it never runs while the screens themselves are scrolling:
+
+    | 15% | percentage | slide | dollar change | 15% |
+    |---|---|---|---|---|
+
+    The first and last 15% are a buffer. The slide sits in the middle and moves at the scroll speed, and the percentage and the dollar change split the rest equally. The slide is limited to half the time between the buffers, so with a short rotation time it moves faster.
+
+    <img src="mockups/stock-change-swap.gif" alt="The S&amp;P 500 card: the change slides from 1.02% to 74.53 points" width="384">
 - **Weather:** search for a city or ZIP code to set the location, and pick °F or °C. Until a location is set, there's no weather screen. Then:
   - **Now** (always shown): an icon for the current conditions, the temperature in big digits, and the condition in words underneath. A column on the right shows today's high (orange ▲) and low (blue ▼). After sunset it switches to tonight's low first, then tomorrow's high.
   - **Next hours** (optional): the current temperature on the left, and the next three 3-hour marks on the right (for example 12 PM, 3 PM, 6 PM), each with a small icon and temperature.
