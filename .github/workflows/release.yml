@@ -1,0 +1,67 @@
+# Builds the firmware and publishes it as a GitHub release whenever FIRMWARE_VERSION in
+# platformio.ini changes to a version that has no release yet. Tickers check the latest
+# release every 6 hours and install it if it's newer than what they run (see src/ota.cpp).
+#
+# To ship an update: bump FIRMWARE_VERSION in platformio.ini and push to main.
+name: Release firmware
+
+on:
+  push:
+    branches: [main]
+    paths: [platformio.ini]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Read the firmware version
+        id: version
+        run: |
+          v=$(grep -o 'FIRMWARE_VERSION=\\"[0-9.]*\\"' platformio.ini | grep -o '[0-9][0-9.]*')
+          echo "version=$v" >> "$GITHUB_OUTPUT"
+          echo "Firmware version: $v"
+
+      - name: Skip if this version is already released
+        id: exists
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh release view "v${{ steps.version.outputs.version }}" >/dev/null 2>&1; then
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+            echo "v${{ steps.version.outputs.version }} is already released."
+          fi
+
+      - uses: actions/setup-python@v5
+        if: steps.exists.outputs.skip != 'true'
+        with:
+          python-version: "3.12"
+
+      - uses: actions/cache@v4
+        if: steps.exists.outputs.skip != 'true'
+        with:
+          path: ~/.platformio
+          key: pio-${{ hashFiles('platformio.ini') }}
+          restore-keys: pio-
+
+      - name: Build
+        if: steps.exists.outputs.skip != 'true'
+        run: |
+          pip install platformio
+          pio run -e esp32s3_n16r8
+          mkdir -p dist
+          cp .pio/build/esp32s3_n16r8/firmware.bin dist/firmware-esp32s3_n16r8.bin
+
+      - name: Publish the release
+        if: steps.exists.outputs.skip != 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          v="${{ steps.version.outputs.version }}"
+          gh release create "v$v" dist/*.bin --title "Opening Bell v$v" \
+            --notes "Firmware $v, built from ${GITHUB_SHA::7}. Tickers with automatic updates on install it within 6 hours."

@@ -312,7 +312,12 @@ body.drag-active { user-select: none; -webkit-user-select: none; }
 
     <div class="subgroup">
       <div class="sub-head"><h3>Firmware</h3><span class="sub" id="version"></span></div>
-      <p class="hint" style="margin-top:0">Upload a <code>firmware.bin</code> to update over WiFi. The ticker restarts when it's done.</p>
+      <div class="field" style="border-top:0;padding-top:0"><label for="autoUpdate">Install updates automatically
+        <div class="hint">Checks GitHub for a new release every 6 hours, installs it and restarts (about 30 seconds).</div></label>
+        <div class="ctl"><label class="switch"><input type="checkbox" id="autoUpdate"><span></span></label></div></div>
+      <div class="field"><label>Updates<div class="hint" id="updateState">…</div></label>
+        <div class="ctl"><button class="btn" id="checkUpdateBtn" type="button">Check now</button></div></div>
+      <p class="hint">Or upload a <code>firmware.bin</code> yourself. The ticker restarts when it's done.</p>
       <div class="add" style="margin-top:10px">
         <input type="file" id="fwFile" accept=".bin" style="flex:1;min-width:0">
         <button class="btn" id="fwBtn" type="button">Update</button>
@@ -660,7 +665,7 @@ async function searchPlaces() {
 function syncScroll() { $('speedField').style.opacity = cfg.scrollEnabled ? 1 : .45; }
 // A move covers the panel width plus the gap between slides (64 + 4 pixels).
 function scrollLabel(speed) { return (68 / speed).toFixed(1) + ' s'; }
-['stocksEnabled', 'sparkline', 'sportsEnabled', 'clockEnabled', 'weatherEnabled', 'weatherHours', 'weatherDays', 'marketsEnabled', 'marketsWhenUsClosed', 'focusLive', 'nightEnabled', 'scrollEnabled', 'celebrate'].forEach(bindToggle);
+['stocksEnabled', 'sparkline', 'sportsEnabled', 'clockEnabled', 'weatherEnabled', 'weatherHours', 'weatherDays', 'marketsEnabled', 'marketsWhenUsClosed', 'focusLive', 'nightEnabled', 'scrollEnabled', 'celebrate', 'autoUpdate'].forEach(bindToggle);
 $('scrollEnabled').addEventListener('change', syncScroll);
 bindNumber('rotateSeconds');
 $('scrollSpeed').addEventListener('input', () => {
@@ -709,7 +714,7 @@ for (let h = 0; h < 24; h++) {
 ZONES.forEach(([v, l]) => $('tz').append(new Option(l, v)));
 
 function fillForm() {
-  ['stocksEnabled', 'sparkline', 'sportsEnabled', 'clockEnabled', 'weatherEnabled', 'weatherHours', 'weatherDays', 'marketsEnabled', 'marketsWhenUsClosed', 'focusLive', 'nightEnabled', 'scrollEnabled', 'celebrate'].forEach(id => $(id).checked = !!cfg[id]);
+  ['stocksEnabled', 'sparkline', 'sportsEnabled', 'clockEnabled', 'weatherEnabled', 'weatherHours', 'weatherDays', 'marketsEnabled', 'marketsWhenUsClosed', 'focusLive', 'nightEnabled', 'scrollEnabled', 'celebrate', 'autoUpdate'].forEach(id => $(id).checked = !!cfg[id]);
   ['brightness', 'rotateSeconds', 'scrollSpeed', 'nightBrightness', 'nightStart', 'nightEnd', 'boldText'].forEach(id => $(id).value = cfg[id]);
   $('scrollSpeedVal').textContent = scrollLabel(cfg.scrollSpeed);
   $('brightnessVal').textContent = pctLabel(cfg.brightness);
@@ -769,12 +774,29 @@ $('fwBtn').addEventListener('click', () => {
 });
 
 // ---------- status ----------
+function renderUpdate() {
+  const u = status?.update;
+  if (!u) return;
+  let t = u.installing ? `Installing v${u.latest}: ${Math.round(u.progress * 100)}%` : u.state;
+  if (!u.installing && u.checkedAt) t += ` · checked ${new Date(u.checkedAt * 1000).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}`;
+  $('updateState').textContent = t;
+}
+$('checkUpdateBtn').addEventListener('click', async () => {
+  try {
+    await api('/api/update-check', {});
+    toast('Checking GitHub…');
+    $('updateState').textContent = 'Checking…';
+    setTimeout(refreshStatus, 6000);
+  } catch { toast('Couldn\'t reach the ticker'); }
+});
+
 async function refreshStatus() {
   try {
     status = await api('/api/status');
     const bars = status.rssi > -60 ? 'strong' : status.rssi > -72 ? 'good' : 'weak';
     $('status').textContent = `${status.ip} · ${status.ssid} (${bars} signal)`;
     $('version').textContent = 'v' + status.version;
+    renderUpdate();
     $('nightNote').classList.toggle('hidden', !status.nightActive);
     if (cfg) { renderStocks(); renderTeams(); renderSummaries(); }
   } catch { $('status').textContent = 'Can\'t reach the ticker'; }

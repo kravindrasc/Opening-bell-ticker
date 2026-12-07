@@ -8,9 +8,11 @@
 //   GET  /api/frame        what's on the panel right now, as a 64x32 BMP
 //   POST /api/restart      reboot
 //   POST /api/wifi-reset   forget WiFi and reboot into setup mode
+//   POST /api/update-check  check GitHub for a newer release now (installs it if found)
 //   POST /update           firmware upload (.bin) — over-the-air update from the browser
 #include "markets.h"
 #include "weather.h"
+#include "ota.h"
 #include "web.h"
 #include "settings.h"
 #include "data.h"
@@ -125,7 +127,14 @@ static void handleStatus() {
   // World markets: open per the screen, plus Yahoo's current or next session (UTC).
   lockData();
   WeatherData w = weather;
+  OtaStatus ota = otaStatus;
   unlockData();
+  JsonObject o = doc["update"].to<JsonObject>();
+  o["state"] = ota.state;
+  o["latest"] = ota.latest;
+  o["checkedAt"] = (long)ota.checkedAt;
+  o["installing"] = ota.installing;
+  o["progress"] = ota.progress;
   if (w.ok) {
     JsonObject wx = doc["weather"].to<JsonObject>();
     wx["temp"] = w.temp;
@@ -290,6 +299,10 @@ void webBegin() {
   server.on("/api/frame", HTTP_GET, handleFrame);
   server.on("/api/crash", HTTP_GET, handleCrash);
   server.on("/api/teams", HTTP_GET, handleTeams);
+  server.on("/api/update-check", HTTP_POST, [] {
+    otaRequestCheck();
+    server.send(200, "application/json", "{\"ok\":true}");
+  });
   server.on("/api/restart", HTTP_POST, [] {
     server.send(200, "application/json", "{}");
     restartSoon();

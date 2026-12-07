@@ -65,6 +65,7 @@ void settingsToJson(const Settings& s, JsonDocument& doc) {
   doc["tz"] = s.tz;
   doc["hostname"] = s.hostname;
   doc["finnhubKey"] = s.finnhubKey;
+  doc["autoUpdate"] = s.autoUpdate;
 }
 
 bool settingsFromJson(Settings& s, JsonVariantConst in) {
@@ -139,6 +140,7 @@ bool settingsFromJson(Settings& s, JsonVariantConst in) {
   if (in["tz"].is<const char*>() && strlen(in["tz"]) > 0) s.tz = in["tz"].as<const char*>();
   if (in["hostname"].is<const char*>() && strlen(in["hostname"]) > 0) s.hostname = in["hostname"].as<const char*>();
   if (in["finnhubKey"].is<const char*>()) s.finnhubKey = in["finnhubKey"].as<const char*>();
+  if (in["autoUpdate"].is<bool>()) s.autoUpdate = in["autoUpdate"];
   return true;
 }
 

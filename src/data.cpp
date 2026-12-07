@@ -9,6 +9,7 @@
 //   weather — Open-Meteo every 15 min (2 min after a failure)
 #include "data.h"
 #include "weather.h"
+#include "ota.h"
 #include "settings.h"
 #include "markets.h"
 #include <WiFi.h>
@@ -231,6 +232,7 @@ static void dataTask(void*) {
       if (sportsOn && (force || (int32_t)(now - nextSports) >= 0)) nextSports = millis() + refreshSports();
       if (marketsOn && (force || (int32_t)(now - nextMarkets) >= 0)) nextMarkets = millis() + refreshMarketSessions();
       if (weatherOn && (force || !nextWeather || (int32_t)(now - nextWeather) >= 0)) nextWeather = millis() + refreshWeather();
+      otaTick();  // firmware updates from GitHub, every 6 hours
     }
     vTaskDelay(pdMS_TO_TICKS(1000));
   }

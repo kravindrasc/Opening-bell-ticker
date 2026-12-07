@@ -55,6 +55,7 @@ struct Settings {
   String tz = "EST5EDT,M3.2.0,M11.1.0";  // POSIX timezone string
   String hostname = "ticker";            // reachable at http://ticker.local
   String finnhubKey;                     // optional fallback stock source
+  bool autoUpdate = true;                // install new GitHub releases automatically (see ota.h)
 };
 
 extern Settings settings;

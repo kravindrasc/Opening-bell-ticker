@@ -156,7 +156,7 @@ The page has two parts: **Screens**, one expandable card per kind of screen, and
 - **Night mode:** dim or switch the panel off between two hours.
 - **Rotation:** how long each screen pauses, whether screens scroll to the next one (marquee) or switch instantly, scroll speed, and bold text.
 - **Device:** time zone, device name (changes the `.local` address), restart, change WiFi network.
-- **Firmware:** upload a new `firmware.bin` over WiFi. See *Updating gifted devices* below.
+- **Firmware:** automatic updates from GitHub (on by default), **Check now**, or upload a `firmware.bin` yourself. See *Updating gifted devices* below.
 
 ## What the screens look like
 
@@ -188,6 +188,7 @@ src/
   stocks.cpp      Yahoo Finance quotes, Finnhub fallback
   markets.cpp     which world exchanges are open: hours, lunch breaks, DST, NYSE holidays
   markets_fetch.cpp  Yahoo market-time feed (each exchange's next session, so holidays show)
+  ota.*           automatic updates: checks GitHub releases, downloads and installs
   weather.*       Open-Meteo current conditions + forecasts, weather icons and text
   sports.cpp      ESPN scoreboard + "next game" lookups — all ESPN parsing lives here
   http_util.*     HTTPS GET that streams JSON through a filter (ESPN responses can be >1 MB)
@@ -214,11 +215,20 @@ The fetch task runs on its own core, so slow network calls never freeze the disp
 
 ## Updating gifted devices
 
-1. Build with `pio run -e <env>`. The file lands at `.pio/build/<env>/firmware.bin`.
-2. Send that file to the recipient, or have them build it from this repo.
-3. On the settings page, use **Firmware → Update**. Saved settings and WiFi are kept.
+**Automatic (the default).** Each ticker checks this repo's latest GitHub release every 6 hours, starting 3 minutes after it boots. When the release is newer than the firmware it runs, it downloads the build for its board, shows "Updating" with a progress bar, installs it and restarts, which takes about 30 seconds. Saved settings and WiFi are kept.
 
-Bump `FIRMWARE_VERSION` in `platformio.ini` with each release so the settings page shows which version is running.
+To ship an update:
+
+1. Bump `FIRMWARE_VERSION` in `platformio.ini`, for example `0.4.2` to `0.4.3`.
+2. Push to `main`.
+
+The **Release firmware** GitHub Action (`.github/workflows/release.yml`) builds the firmware and publishes it as release `v0.4.3`, with `firmware-esp32s3_n16r8.bin` attached. A push that doesn't change the version doesn't make a release, so you can push work in progress freely.
+
+On the settings page, **Firmware** shows the update status. **Check now** looks for an update right away and installs it even when automatic updates are off. The **Install updates automatically** switch turns the 6-hourly check off.
+
+Only the `esp32s3_n16r8` build is published. A MatrixPortal or plain ESP32 ticker reports "no build for this board" and needs manual updates.
+
+**Manual.** Build with `pio run -e <env>`; the file lands at `.pio/build/<env>/firmware.bin`. On the settings page, use **Firmware → Update** to upload it. Tickers running firmware older than 0.4.2 have no automatic updates, so they need this once.
 
 ## Troubleshooting
 

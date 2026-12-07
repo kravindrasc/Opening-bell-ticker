@@ -17,6 +17,7 @@
 #include "diag.h"
 #include "markets.h"
 #include "weather.h"
+#include "ota.h"
 
 static const char* SETUP_AP = "Ticker-Setup";
 static const char* MARKETS_KEY = "#markets";  // the world markets screen ('#' is never in a symbol)
@@ -436,6 +437,25 @@ void loop() {
     applied = brightness;
   }
   if (now < bootInfoUntil) { delay(20); return; }
+
+  // Installing a firmware update (ota.cpp, on the data task): show its progress.
+  lockData();
+  bool installing = otaStatus.installing;
+  float otaProgress = otaStatus.progress;
+  String otaLatest = otaStatus.latest;
+  unlockData();
+  if (installing) {
+    static uint32_t lastOtaDraw = 0;
+    if (now - lastOtaDraw > 150) {
+      lastOtaDraw = now;
+      setTarget(nullptr);
+      drawBootScreen("Updating", "v" + otaLatest, otaProgress, Colors::Cyan);
+      show();
+    }
+    blanked = true;  // if the install fails, redraw the current screen afterwards
+    delay(20);
+    return;
+  }
 
   lockData();
   uint32_t holdMs = settings.rotateSeconds * 1000UL;
