@@ -1,8 +1,10 @@
 # Opening Bell
 
-Opening Bell is a 64×32 RGB LED ticker that rotates through **stock / index quotes**, the **weather**, a **world markets** screen
+Opening Bell is a 64×32 RGB LED ticker that rotates through **stock / index quotes**, the **weather**, the day's **biggest movers**, a **world markets** screen
 (which exchanges are open), a **clock** and **live scores** for your teams (NFL, NCAA football, MLB, NBA). One firmware does both. Each ticker is set up from a
 settings page on its own WiFi network: open `http://ticker.local` on any phone or laptop.
+
+<p align="center"><img src="photos/ticker-front.webp" alt="Opening Bell showing the S&amp;P 500" width="420"></p>
 
 ## Materials
 
@@ -14,24 +16,38 @@ What one ticker takes, as built:
 | ESP32-S3-N16R8 dev board | [Amazon B0CKXJLP4B](https://www.amazon.com/dp/B0CKXJLP4B) | The controller. |
 | 5 V USB-C power supply (optional) | [Amazon B0DPHHX2ZT](https://www.amazon.com/dp/B0DPHHX2ZT) | Any 5 V source works, as long as it supplies **3 A or more**. |
 | 8× M3 screws: 4× 16 mm, 4× 8 mm | | To assemble the 3D-printed housing (below). |
-| 3D-printed housing | [`enclosure/`](enclosure/) | Two parts, printed in PLA. |
+| 3D-printed housing | [`enclosure/`](enclosure/) | Four parts, printed in PLA. |
 | Hookup wire, solder, heat-shrink or tape | | To connect the ribbon to the board, and for the power and ground wires. |
 | Multimeter (continuity mode) | | Not strictly needed, but it makes checking the wiring before power-up easy. |
 
 ## Housing
 
+The housing has four parts:
+
+- **Housing base:** screws to the back of the panel.
+- **Housing backing:** covers the back of the housing base.
+- **USB-C port piece:** fits around the board's USB-C jack, which sticks out a few millimetres.
+- **Sleeve:** slides over everything so the whole ticker is cleanly covered.
+
+<p align="center">
+  <img src="photos/housing-angle.webp" alt="The finished ticker in its sleeve, showing the clock" width="48%">
+  <img src="photos/housing-back.webp" alt="The back: the housing backing screwed on, with the USB-C port piece around the jack" width="48%">
+</p>
+
 The files are in [`enclosure/`](enclosure/):
 
 | File | What it is |
 |---|---|
-| [`housing-shell.stl`](enclosure/housing-shell.stl) | The main shell, 158.6 × 79 × 25 mm. |
-| [`housing-plate.stl`](enclosure/housing-plate.stl) | The flat plate, 158.6 × 79 × 1.5 mm. |
-| [`opening-bell-housing.3mf`](enclosure/opening-bell-housing.3mf) | Both parts laid out on one plate, with the print settings below (Bambu Studio). |
+| [`housing-base.stl`](enclosure/housing-base.stl) | The housing base, 158.6 × 79 × 25 mm. |
+| [`housing-backing.stl`](enclosure/housing-backing.stl) | The housing backing, 158.6 × 79 × 1.5 mm. |
+| [`usb-c-port.stl`](enclosure/usb-c-port.stl) | The USB-C port piece, 23 × 23 × 5 mm. |
+| [`housing-sleeve.stl`](enclosure/housing-sleeve.stl) | The sleeve, 162.2 × 82.2 × 41 mm. |
+| [`opening-bell-housing.3mf`](enclosure/opening-bell-housing.3mf) | All four parts in one file, to open in Bambu Studio, OrcaSlicer, PrusaSlicer and so on. |
 | [`opening-bell-housing.step`](enclosure/opening-bell-housing.step) | The editable CAD source, for changing the design in Fusion, Onshape, FreeCAD, Shapr3D and so on. |
 
 GitHub shows the STL files as 3D models you can rotate: click one to see it.
 
-**Print settings used:** PLA, 0.4 mm nozzle, 0.2 mm layers, 6 walls, 25% infill, no supports. They were printed on a Bambu Lab P1S, but any printer with a bed of at least 160 mm works.
+**Print settings used:** PLA, 0.4 mm nozzle, 0.2 mm layers, 6 walls, 25% infill, no supports. They were printed on a Bambu Lab P1S. The sleeve is the largest part, so the printer's bed needs to be at least 165 × 85 mm.
 
 **Assembly:** 8× M3 screws: 4× 16 mm and 4× 8 mm.
 
@@ -132,7 +148,7 @@ Use **Device → Change WiFi network** to start over on a new network.
 
 The page has two parts: **Screens**, one expandable card per kind of screen, and **Settings**, which apply to all of them.
 
-**Screens.** Each card has an on/off switch and a one-line summary; tap it to open its settings. Drag a card by its grip (or focus the grip and use the arrow keys) to change the order the screens appear in on the ticker. The default order is Clock, Weather, Stocks, World markets, Games. The order is saved with the Save button.
+**Screens.** Each card has an on/off switch and a one-line summary; tap it to open its settings. Drag a card by its grip (or focus the grip and use the arrow keys) to change the order the screens appear in on the ticker. The default order is Clock, Weather, Stocks, Biggest movers, World markets, Games. The order is saved with the Save button.
 
 - **Clock:** the local time (12-hour, big digits) and the date, once per rotation. It updates while it's on screen when the minute changes. On holidays it dresses up (see *Holiday clocks* below); **Preview a holiday** shows any of them on the ticker right away.
 - **Stocks & indices:** add any Yahoo Finance symbol (`AAPL`, `SPY`, `^GSPC`, `BTC-USD`), set a short label for the panel, and reorder. Live prices show next to each symbol. The optional Finnhub API key (a backup stock source) is here too.
@@ -142,6 +158,13 @@ The page has two parts: **Screens**, one expandable card per kind of screen, and
   - **3-day forecast** (optional): tomorrow and the two days after, each with an icon, the high (white) and the low (blue).
 
   Weather comes from [Open-Meteo](https://open-meteo.com) (free, no API key). The location search on the settings page also uses Open-Meteo, straight from your browser.
+- **Biggest movers:** the US stocks moving the most today, up or down, as a tape that runs continuously across the panel. Only companies worth $10 billion or more are included. The list comes from Yahoo Finance's gainers, losers and most active lists, which are merged and ranked by the size of the move. It refreshes every 5 minutes while the NYSE is open and every 30 minutes when it's closed, when it shows the last session. Pick a style and how many movers to show:
+  - **Columns:** a "TOP MOVERS" card, then each stock as a column with its symbol, price, and change (green ▲ or red ▼), separated by dotted lines.
+  - **Gainers over losers:** two tapes, the biggest gainers along the top and the biggest losers along the bottom (half of "How many" each). The bottom tape runs a little slower.
+
+  The tape moves at the scroll speed setting and stays up for whole laps (at least the rotation time), so it always leaves on its first item.
+
+  ![Biggest movers](mockups/movers-panel.gif)
 - **World markets:** one screen listing six exchanges (JPX, HKEX, SSE, XETRA, LSE, NYSE) with a green dot when open and a red dot when closed. It works from each exchange's hours, lunch breaks and daylight saving time, plus holidays: the NYSE's holiday rules are built in, and every exchange is also checked against Yahoo Finance's market-time feed every 15 minutes, which skips holidays (including lunar-calendar ones in Hong Kong and Shanghai) and knows early closes. Without internet, it falls back to the built-in hours and NYSE holidays. "Only while US markets are closed" hides it during NYSE trading hours.
 - **Games:** pick a league and search for teams. The ticker fetches the team list from ESPN (ESPN blocks browsers from fetching it directly), and to save time, your browser keeps a copy of each league's team list for a week. The college football list is large, so the first search takes a few seconds. The teams you pick are saved on the ticker itself and stay until you remove them, through restarts and firmware updates. "Celebrate scores" and "Only show live games while one is on" are here too.
   - **Celebrate scores:** when a watched team scores, the ticker jumps to that game:
@@ -208,6 +231,7 @@ src/
   markets_fetch.cpp  Yahoo market-time feed (each exchange's next session, so holidays show)
   ota.*           automatic updates: checks GitHub releases, downloads and installs
   weather.*       Open-Meteo current conditions + forecasts, weather icons and text
+  movers.*        biggest movers: Yahoo's gainers / losers / most active lists, large companies only
   holidays.*      which holiday it is (fixed dates and rule-based ones), for the clock
   sports.cpp      ESPN scoreboard + "next game" lookups — all ESPN parsing lives here
   http_util.*     HTTPS GET that streams JSON through a filter (ESPN responses can be >1 MB)

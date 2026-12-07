@@ -230,6 +230,32 @@ body.drag-active { user-select: none; -webkit-user-select: none; }
       </div>
     </section>
 
+    <section class="screen" data-key="movers">
+      <div class="screen-head">
+        <button class="grip" type="button" aria-label="Drag to reorder Biggest movers"></button>
+        <button class="expander" type="button" aria-expanded="false">
+          <span class="screen-title"><h2>Biggest movers</h2><span class="sub" id="moversSummary"></span></span>
+          <i class="chev" aria-hidden="true"></i>
+        </button>
+        <label class="switch" title="Show biggest movers"><input type="checkbox" id="moversEnabled"><span></span></label>
+      </div>
+      <div class="screen-body" hidden>
+        <p class="hint" style="margin-top:0">The US stocks moving the most today, up or down, as a tape that runs across the panel. Only companies worth $10 billion or more, so it's names you'd know. From Yahoo Finance's gainers, losers and most active lists, every 5 minutes while the market is open. After the close it shows the last session.</p>
+        <div class="field"><label for="moversStyle">Style</label>
+          <div class="ctl"><select id="moversStyle">
+            <option value="0">Columns</option>
+            <option value="1">Gainers over losers</option>
+          </select></div></div>
+        <p class="hint" id="moversStyleHint"></p>
+        <div class="field"><label for="moversCount">How many</label>
+          <div class="ctl"><select id="moversCount">
+            <option value="6">6</option><option value="8">8</option><option value="10">10</option>
+            <option value="12">12</option><option value="16">16</option><option value="20">20</option>
+          </select></div></div>
+        <div class="field"><label>Right now<div class="hint" id="moversNow">Loading…</div></label></div>
+      </div>
+    </section>
+
     <section class="screen" data-key="markets">
       <div class="screen-head">
         <button class="grip" type="button" aria-label="Drag to reorder World markets"></button>
@@ -430,8 +456,8 @@ function iconBtns(arr, i, rerender) {
 function fmtPrice(p) { return p.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 }); }
 
 // ---------- screens: summaries, expand / collapse, drag to reorder ----------
-const SCREEN_KEYS = ['clock', 'weather', 'stocks', 'markets', 'games'];  // default order
-const ENABLED = { clock: 'clockEnabled', weather: 'weatherEnabled', stocks: 'stocksEnabled', markets: 'marketsEnabled', games: 'sportsEnabled' };
+const SCREEN_KEYS = ['clock', 'weather', 'stocks', 'movers', 'markets', 'games'];  // default order
+const ENABLED = { clock: 'clockEnabled', weather: 'weatherEnabled', stocks: 'stocksEnabled', movers: 'moversEnabled', markets: 'marketsEnabled', games: 'sportsEnabled' };
 const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
 
 function renderSummaries() {
@@ -444,6 +470,11 @@ function renderSummaries() {
   $('weatherSummary').textContent = (cfg.weatherPlace || 'No location yet') + (cfg.weatherCelsius ? ' · °C' : ' · °F') +
     (extras.length ? ' · ' + extras.join(', ') : '');
   $('weatherPlace').textContent = cfg.weatherPlace ? `Showing weather for ${cfg.weatherPlace}.` : 'No location yet: search for one below.';
+  $('moversSummary').textContent = `${cfg.moversStyle == 1 ? 'Gainers over losers' : 'Columns'} · ${cfg.moversCount}`;
+  $('moversStyleHint').textContent = cfg.moversStyle == 1
+    ? 'The biggest gainers run along the top in green, the biggest losers along the bottom in red (half of "How many" each).'
+    : 'A "Top movers" card, then each stock as a column: symbol, price, and the change in green or red.';
+  renderMovers();
   $('marketsSummary').textContent = cfg.marketsWhenUsClosed ? 'Only while US markets are closed' : 'All day';
   const live = (status?.games || []).filter(g => g.state === 'in').length;
   $('gamesSummary').textContent = (cfg.teams.length ? plural(cfg.teams.length, 'team', 'teams') : 'No teams yet') +
@@ -660,6 +691,20 @@ function pctLabel(v) { return v === 0 ? 'Off' : Math.round(v / 2.55) + '%'; }
 function syncNight() { $('nightFields').style.opacity = cfg.nightEnabled ? 1 : .45; }
 function syncMarkets() { $('marketsFields').style.opacity = cfg.marketsEnabled ? 1 : .45; }
 function syncWeather() { $('weatherFields').style.opacity = cfg.weatherEnabled ? 1 : .45; }
+$('moversStyle').addEventListener('change', () => { cfg.moversStyle = +$('moversStyle').value; dirty(); });
+$('moversCount').addEventListener('change', () => { cfg.moversCount = +$('moversCount').value; dirty(); });
+function renderMovers() {
+  const m = status?.movers;
+  if (!m?.list?.length) { $('moversNow').textContent = status ? 'Not loaded yet' : 'Loading…'; return; }
+  const n = cfg?.moversCount || 10;
+  const fmt = (q) => `${q.symbol} ${q.pct >= 0 ? '▲' : '▼'}${Math.abs(q.pct).toFixed(1)}%`;
+  let list = m.list.slice(0, n);
+  if (cfg?.moversStyle == 1) {
+    const half = Math.ceil(n / 2);
+    list = [...m.list.filter(q => q.pct > 0).slice(0, half), ...m.list.filter(q => q.pct < 0).slice(0, half)];
+  }
+  $('moversNow').textContent = list.map(fmt).join(' · ');
+}
 $('weatherCelsius').addEventListener('change', () => { cfg.weatherCelsius = $('weatherCelsius').value === '1'; dirty(); });
 
 // Location search: Open-Meteo's geocoding service, called from this browser.
@@ -692,7 +737,7 @@ async function searchPlaces() {
 function syncScroll() { $('speedField').style.opacity = cfg.scrollEnabled ? 1 : .45; }
 // A move covers the panel width plus the gap between slides (64 + 4 pixels).
 function scrollLabel(speed) { return (68 / speed).toFixed(1) + ' s'; }
-['stocksEnabled', 'sparkline', 'sportsEnabled', 'clockEnabled', 'weatherEnabled', 'weatherHours', 'weatherDays', 'marketsEnabled', 'marketsWhenUsClosed', 'focusLive', 'nightEnabled', 'scrollEnabled', 'celebrate', 'autoUpdate'].forEach(bindToggle);
+['stocksEnabled', 'sparkline', 'sportsEnabled', 'clockEnabled', 'weatherEnabled', 'weatherHours', 'weatherDays', 'marketsEnabled', 'marketsWhenUsClosed', 'moversEnabled', 'focusLive', 'nightEnabled', 'scrollEnabled', 'celebrate', 'autoUpdate'].forEach(bindToggle);
 $('scrollEnabled').addEventListener('change', syncScroll);
 bindNumber('rotateSeconds');
 $('scrollSpeed').addEventListener('input', () => {
@@ -741,7 +786,9 @@ for (let h = 0; h < 24; h++) {
 ZONES.forEach(([v, l]) => $('tz').append(new Option(l, v)));
 
 function fillForm() {
-  ['stocksEnabled', 'sparkline', 'sportsEnabled', 'clockEnabled', 'weatherEnabled', 'weatherHours', 'weatherDays', 'marketsEnabled', 'marketsWhenUsClosed', 'focusLive', 'nightEnabled', 'scrollEnabled', 'celebrate', 'autoUpdate'].forEach(id => $(id).checked = !!cfg[id]);
+  ['stocksEnabled', 'sparkline', 'sportsEnabled', 'clockEnabled', 'weatherEnabled', 'weatherHours', 'weatherDays', 'marketsEnabled', 'marketsWhenUsClosed', 'moversEnabled', 'focusLive', 'nightEnabled', 'scrollEnabled', 'celebrate', 'autoUpdate'].forEach(id => $(id).checked = !!cfg[id]);
+  $('moversStyle').value = String(cfg.moversStyle ?? 0);
+  $('moversCount').value = String(cfg.moversCount ?? 10);
   ['brightness', 'rotateSeconds', 'scrollSpeed', 'nightBrightness', 'nightStart', 'nightEnd', 'boldText'].forEach(id => $(id).value = cfg[id]);
   $('scrollSpeedVal').textContent = scrollLabel(cfg.scrollSpeed);
   $('brightnessVal').textContent = pctLabel(cfg.brightness);
@@ -872,6 +919,7 @@ async function refreshStatus() {
     $('version').textContent = 'v' + status.version;
     renderUpdate();
     renderHoliday();
+    if (cfg) renderMovers();
     if (!ghLoaded) { ghLoaded = true; loadGitHub(); }
     $('nightNote').classList.toggle('hidden', !status.nightActive);
     if (cfg) { renderStocks(); renderTeams(); renderSummaries(); }

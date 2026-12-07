@@ -14,6 +14,7 @@
 #include "weather.h"
 #include "ota.h"
 #include "holidays.h"
+#include "movers.h"
 #include "screens.h"
 #include "web.h"
 #include "settings.h"
@@ -137,6 +138,21 @@ static void handleStatus() {
   o["checkedAt"] = (long)ota.checkedAt;
   o["installing"] = ota.installing;
   o["progress"] = ota.progress;
+  lockData();
+  MoversData mv = movers;
+  unlockData();
+  if (mv.ok) {
+    JsonObject mo = doc["movers"].to<JsonObject>();
+    mo["session"] = (long)mv.session;
+    mo["ageSec"] = (millis() - mv.updatedMs) / 1000;
+    JsonArray list = mo["list"].to<JsonArray>();
+    for (size_t i = 0; i < mv.all.size() && i < 20; i++) {
+      JsonObject q = list.add<JsonObject>();
+      q["symbol"] = mv.all[i].symbol;
+      q["price"] = mv.all[i].price;
+      q["pct"] = mv.all[i].pct;
+    }
+  }
   doc["holiday"] = holidayName(clockHoliday());
   doc["holidayPreview"] = holidayPreview != Holiday::None;
   if (w.ok) {

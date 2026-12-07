@@ -6,12 +6,14 @@
 //   sports  — every 20s during a live game, 60s if a game starts within 30 min, else 5 min
 //             (upcoming games are only shown when they start within 7 days)
 //   markets — Yahoo trading sessions every 15 min (2 min after a failure)
+//   movers  — Yahoo gainers / losers / most active lists, every 5 min while the NYSE is open (30 when closed)
 //   weather — Open-Meteo every 15 min (2 min after a failure)
 #include "data.h"
 #include "weather.h"
 #include "ota.h"
 #include "settings.h"
 #include "markets.h"
+#include "movers.h"
 #include <WiFi.h>
 #include <map>
 #include <time.h>
@@ -208,7 +210,7 @@ static uint32_t refreshSports() {
 }
 
 static void dataTask(void*) {
-  uint32_t nextStocks = 0, nextSports = 0, nextMarkets = 0, nextWeather = 0;
+  uint32_t nextStocks = 0, nextSports = 0, nextMarkets = 0, nextWeather = 0, nextMovers = 0;
   String lastWeatherKey;
   for (;;) {
     if (WiFi.status() == WL_CONNECTED) {
@@ -220,6 +222,7 @@ static void dataTask(void*) {
       bool stocksOn = settings.stocksEnabled && !settings.stocks.empty();
       bool sportsOn = settings.sportsEnabled && !settings.teams.empty();
       bool marketsOn = settings.marketsEnabled;
+      bool moversOn = settings.moversEnabled;
       bool weatherOn = settings.weatherEnabled && !isnan(settings.weatherLat);
       // A new location, new units, or none: don't keep showing the old weather.
       String wxKey = weatherOn ? String(settings.weatherLat, 4) + "," + String(settings.weatherLon, 4) +
@@ -231,6 +234,7 @@ static void dataTask(void*) {
       if (stocksOn && (force || (int32_t)(now - nextStocks) >= 0)) nextStocks = millis() + refreshStocks();
       if (sportsOn && (force || (int32_t)(now - nextSports) >= 0)) nextSports = millis() + refreshSports();
       if (marketsOn && (force || (int32_t)(now - nextMarkets) >= 0)) nextMarkets = millis() + refreshMarketSessions();
+      if (moversOn && (force || (int32_t)(now - nextMovers) >= 0)) nextMovers = millis() + refreshMovers();
       if (weatherOn && (force || !nextWeather || (int32_t)(now - nextWeather) >= 0)) nextWeather = millis() + refreshWeather();
       otaTick();  // firmware updates from GitHub, every 6 hours
     }

@@ -28,6 +28,9 @@ void settingsToJson(const Settings& s, JsonDocument& doc) {
   doc["clockEnabled"] = s.clockEnabled;
   doc["marketsEnabled"] = s.marketsEnabled;
   doc["marketsWhenUsClosed"] = s.marketsWhenUsClosed;
+  doc["moversEnabled"] = s.moversEnabled;
+  doc["moversStyle"] = s.moversStyle;
+  doc["moversCount"] = s.moversCount;
   doc["weatherEnabled"] = s.weatherEnabled;
   doc["weatherPlace"] = s.weatherPlace;
   if (!isnan(s.weatherLat) && !isnan(s.weatherLon)) {
@@ -83,12 +86,21 @@ bool settingsFromJson(Settings& s, JsonVariantConst in) {
       String k = v | "";
       if (known(k) && !has(k)) order.push_back(k);
     }
-    for (auto* x : SCREEN_KINDS) if (!has(x)) order.push_back(x);
+    // A kind that's new since the order was saved goes after the kind it follows by default.
+    for (size_t i = 0; i < sizeof(SCREEN_KINDS) / sizeof(SCREEN_KINDS[0]); i++) {
+      if (has(SCREEN_KINDS[i])) continue;
+      auto at = order.end();
+      if (i > 0) for (auto it = order.begin(); it != order.end(); ++it) if (*it == SCREEN_KINDS[i - 1]) at = it + 1;
+      order.insert(at, SCREEN_KINDS[i]);
+    }
     s.screenOrder = order;
   }
   if (in["clockEnabled"].is<bool>()) s.clockEnabled = in["clockEnabled"];
   if (in["marketsEnabled"].is<bool>()) s.marketsEnabled = in["marketsEnabled"];
   if (in["marketsWhenUsClosed"].is<bool>()) s.marketsWhenUsClosed = in["marketsWhenUsClosed"];
+  if (in["moversEnabled"].is<bool>()) s.moversEnabled = in["moversEnabled"];
+  if (in["moversStyle"].is<int>()) s.moversStyle = constrain(in["moversStyle"].as<int>(), 0, 1);
+  if (in["moversCount"].is<int>()) s.moversCount = constrain(in["moversCount"].as<int>(), 4, 20);
   if (in["weatherEnabled"].is<bool>()) s.weatherEnabled = in["weatherEnabled"];
   if (in["weatherPlace"].is<const char*>()) s.weatherPlace = in["weatherPlace"].as<const char*>();
   // A location is set as a pair; null (or anything out of range) clears it.

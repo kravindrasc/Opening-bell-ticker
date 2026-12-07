@@ -18,16 +18,20 @@ struct TeamItem {
 };
 
 // The kinds of screen, in the order the owner chose on the settings page.
-static const char* const SCREEN_KINDS[5] = {"clock", "weather", "stocks", "markets", "games"};  // default order
+static const char* const SCREEN_KINDS[6] = {"clock", "weather", "stocks", "movers", "markets", "games"};  // default order
 
 struct Settings {
-  std::vector<String> screenOrder = {"clock", "weather", "stocks", "markets", "games"};
+  std::vector<String> screenOrder = {"clock", "weather", "stocks", "movers", "markets", "games"};
   bool stocksEnabled = true;
   bool sparkline = true;         // stock screens: a chart of the session in the top-right corner
   bool sportsEnabled = true;
   bool clockEnabled = true;      // clock screen, once per rotation
   bool marketsEnabled = true;    // world markets open/closed screen, once per rotation
   bool marketsWhenUsClosed = true;  // ...but only while the NYSE is closed (overnight / weekends)
+  // Biggest movers: the US session's largest moves among big companies, as a moving tape.
+  bool moversEnabled = true;
+  uint8_t moversStyle = 0;       // 0 = columns (symbol / price / change), 1 = gainers over losers
+  uint8_t moversCount = 10;      // how many movers (style 1: half gainers, half losers)
   // Weather: the "now" screen shows whenever weather is on and a location is set; the
   // next-hours and 3-day screens are extras that follow it.
   bool weatherEnabled = true;

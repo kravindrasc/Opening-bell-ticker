@@ -18,9 +18,11 @@
 #include "diag.h"
 #include "markets.h"
 #include "weather.h"
+#include "movers.h"
 #include "ota.h"
 
 static const char* SETUP_AP = "Ticker-Setup";
+static const char* MOVERS_KEY = "#movers";    // the biggest movers tape
 static const char* MARKETS_KEY = "#markets";  // the world markets screen ('#' is never in a symbol)
 static const char* CLOCK_KEY = "#clock";      // the clock screen
 static const char* WEATHER_KEY = "#weather";        // weather now (always, when weather is on)
@@ -42,6 +44,9 @@ static const uint32_t ROLL_MS = 400;  // how long a changed number takes to roll
 // The holiday clock's opening animation: seconds since the clock appeared, -1 once it's done
 // (drawn still). 0 while another card shows, so a clock scrolling in shows the first frame.
 static float clockAnimT = 0;
+// The movers tape: how far it has moved (pixels) and the length of one lap (from the last draw).
+static float moversOffset = 0;
+static int moversLap = 0;
 
 static Phase phase = Phase::Boot;
 static uint32_t phaseStart = 0;
@@ -154,6 +159,8 @@ static std::vector<Card> buildCards() {
         if (settings.weatherHours) list.push_back({false, WEATHER_HOURS_KEY});
         if (settings.weatherDays) list.push_back({false, WEATHER_DAYS_KEY});
       }
+    } else if (kind == "movers") {
+      if (settings.moversEnabled && !onlyLive && movers.ok) list.push_back({false, MOVERS_KEY});
     } else if (kind == "markets") {
       if (!onlyLive && showMarketsScreen()) list.push_back({false, MARKETS_KEY});
     } else if (kind == "stocks") {
@@ -190,6 +197,15 @@ static void renderCard(const Card& c, Canvas* slide) {
   if (c.key == CLOCK_KEY) {
     drawClock(clockAnimT);
     drawn = true;
+  } else if (c.key == MOVERS_KEY) {
+    lockData();
+    MoversData m = movers;
+    int style = settings.moversStyle, count = settings.moversCount;
+    unlockData();
+    if (m.ok) {
+      moversLap = drawMovers(m, style, count, moversOffset);
+      drawn = true;
+    }
   } else if (c.key == MARKETS_KEY) {
     drawMarkets();
     drawn = true;
@@ -485,7 +501,8 @@ void loop() {
   static Card drawnCard;
   static bool drawnAny = false;
   auto drawCurrent = [&]() {
-    if (drawnAny && !blanked && current.same(drawnCard)) {
+    // The movers tape is redrawn every frame anyway (it moves), so it never rolls.
+    if (drawnAny && !blanked && current.same(drawnCard) && current.key != MOVERS_KEY) {
       renderCard(current, nextSlide);
       presentRoll(curSlide, nextSlide, ROLL_MS);
       std::swap(curSlide, nextSlide);
@@ -588,6 +605,22 @@ void loop() {
         }
       }
 
+      // The movers tape moves continuously while it's on screen (new data shows in the next frame).
+      Card moversCard{false, MOVERS_KEY};
+      bool tapeMoving = current.same(moversCard) && !blanked;
+      if (!current.same(moversCard)) {
+        moversOffset = 0;  // a tape scrolling in starts from its beginning
+      } else if (tapeMoving) {
+        float off = (now - phaseStart) * speed / 1000.0f;
+        if ((int)off != (int)moversOffset) {
+          moversOffset = off;
+          renderCard(current, curSlide);
+          present(curSlide);
+        }
+        drawnVersion = version;
+        drawnMinute = minute;
+      }
+
       if (blanked || version != drawnVersion || minute != drawnMinute || look != drawnLook) drawCurrent();
       blanked = false;
       bool celebrating = cel.on && current.isGame && current.key == cel.event.eventId;
@@ -595,6 +628,11 @@ void loop() {
       if (current.isGame && liveOnly) holdFor = max(holdFor, LIVE_HOLD_MS);  // live games: no need to rush
       if (celebrating) holdFor = max(holdFor, CELEBRATION_HOLD_MS);
       if (holidayPreview != Holiday::None && current.same(clockCard)) holdFor = UINT32_MAX;  // previewing: stay put
+      if (current.same(moversCard) && moversLap > 0) {
+        // Whole laps, so the tape leaves where it started: at least one, and at least the hold time.
+        uint32_t lapMs = (uint32_t)moversLap * 1000 / speed;
+        holdFor = max<uint32_t>(1, (holdMs + lapMs - 1) / lapMs) * lapMs;
+      }
       if (now - phaseStart >= holdFor) {
         upcoming = cardAfter(current);
         if (upcoming.same(current)) {  // only one item: nothing to scroll to
@@ -614,7 +652,7 @@ void loop() {
           present(curSlide);
         }
       }
-      delay(20);
+      delay(tapeMoving ? 2 : 20);  // the tape needs smooth frames
       break;
     }
 

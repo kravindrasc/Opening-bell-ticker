@@ -4,6 +4,7 @@
 #include "data.h"
 #include "weather.h"
 #include "holidays.h"
+#include "movers.h"
 
 void drawStock(const StockQuote& q);
 // Local time (12-hour) with AM/PM, and the date underneath. On a holiday it's decorated
@@ -17,6 +18,10 @@ Holiday clockHoliday();
 void drawWeatherNow(const WeatherData& w);
 void drawWeatherHours(const WeatherData& w);
 void drawWeatherDays(const WeatherData& w);
+// Biggest movers as a moving tape (movers.h). style 0 = columns (symbol / price / change),
+// 1 = gainers over losers. `offset` = how far the tape has moved, in pixels. Returns the
+// length of one lap, in pixels.
+int drawMovers(const MoversData& m, int style, int count, float offset);
 // World stock exchanges, open or closed (see markets.h).
 void drawMarkets();
 // Score celebrations: which team's row to emphasise, and how.

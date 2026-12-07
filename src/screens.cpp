@@ -12,6 +12,7 @@
 #include "markets.h"
 #include "weather.h"
 #include "holidays.h"
+#include "movers.h"
 #include <time.h>
 #include <utility>
 
@@ -506,6 +507,118 @@ void drawMarkets() {
     dot(x, y, c);
     text(x + 7, y, m[i].name, Colors::White, Font::Tiny);
   }
+}
+
+// ---------- biggest movers ----------
+// A tape that moves continuously: drawMovers is called for every frame with the distance
+// the tape has moved so far, and the tape repeats once it runs out. Normal font only.
+
+static String moveText(float pct) { return String(fabsf(pct), 1) + "%"; }
+
+// Lays `n` items out left to right (width(i) includes the gap after item i) and draws the
+// ones that are on the panel at offset `off`, repeating the row so it loops. Returns its length.
+template <class W, class D>
+static int tape(int n, float off, W width, D draw) {
+  int len = 0;
+  for (int i = 0; i < n; i++) len += width(i);
+  if (len <= 0) return 0;
+  int o = ((int)floorf(off)) % len;
+  for (int base = -o; base < PANEL_W; base += len) {
+    int x = base;
+    for (int i = 0; i < n; i++) {
+      int w = width(i);
+      if (x < PANEL_W && x + w > 0) draw(i, x);
+      x += w;
+    }
+  }
+  return len;
+}
+
+static void smallTriangle(int x, int y, bool up, uint16_t c) {  // 5 wide x 3 tall
+  for (int r = 0; r < 3; r++) {
+    int w = up ? 2 * r + 1 : 5 - 2 * r;
+    fillRect(x + (5 - w) / 2, y + r, w, 1, c);
+  }
+}
+
+// "TODAY" while the newest quotes are from today, else the session's date ("DEC 5").
+static String sessionLabel(time_t session) {
+  time_t now = time(nullptr);
+  if (!session) return "TODAY";
+  struct tm a, b;
+  localtime_r(&session, &a);
+  localtime_r(&now, &b);
+  if (a.tm_year == b.tm_year && a.tm_yday == b.tm_yday) return "TODAY";
+  char buf[12];
+  strftime(buf, sizeof(buf), "%b %d", &a);
+  String d = buf;
+  d.replace(" 0", " ");
+  d.toUpperCase();
+  return d;
+}
+
+int drawMovers(const MoversData& m, int style, int count, float offset) {
+  clear();
+  uint16_t dim = rgb(70, 70, 70), yellow = rgb(255, 200, 0);
+  if (style == 0) {
+    // Columns: a "TOP MOVERS" card, then each mover as symbol / price / change, with
+    // dotted lines between them.
+    std::vector<Mover> list = topMovers(m, count);
+    String when = sessionLabel(m.session);
+    auto width = [&](int i) {
+      if (i == 0) return textWidth("MOVERS", Font::Normal) + 8;
+      const Mover& v = list[i - 1];
+      int w = max(textWidth(v.symbol, Font::Normal), textWidth(formatPrice(v.price), Font::Normal));
+      w = max(w, 9 + textWidth(moveText(v.pct), Font::Normal));
+      return 6 + w + 6;
+    };
+    return tape((int)list.size() + 1, offset, width, [&](int i, int x) {
+      if (i == 0) {
+        text(x, 4, "TOP", yellow);
+        text(x, 14, "MOVERS", yellow);
+        text(x, 24, when, Colors::Gray);
+        return;
+      }
+      const Mover& v = list[i - 1];
+      for (int y = 3; y < 30; y += 2) pixel(x, y, dim);
+      x += 6;
+      bool up = v.pct >= 0;
+      uint16_t c = up ? Colors::Green : Colors::Red;
+      text(x, 2, v.symbol, Colors::White);
+      text(x, 12, formatPrice(v.price), Colors::White);
+      if (up) triangleUp(x, 24, c); else triangleDown(x, 23, c);
+      text(x + 9, 22, moveText(v.pct), c);
+    });
+  }
+
+  // Gainers over losers: two tapes, the losers moving a little slower.
+  int half = (count + 1) / 2;
+  std::vector<Mover> rows[2] = {topGainers(m, half), topLosers(m, half)};
+  const int ys[2] = {5, 21};
+  int lap = 0;
+  for (int r = 0; r < 2; r++) {
+    const std::vector<Mover>& list = rows[r];
+    int y = ys[r];
+    String none = r == 0 ? "NO GAINERS" : "NO LOSERS";
+    auto width = [&](int i) {
+      if (list.empty()) return max(PANEL_W, textWidth(none, Font::Normal) + 12);
+      const Mover& v = list[i];
+      return textWidth(v.symbol, Font::Normal) + 4 + 7 + textWidth(moveText(v.pct), Font::Normal) + 12;
+    };
+    int len = tape(list.empty() ? 1 : (int)list.size(), r == 0 ? offset : offset * 0.8f, width, [&](int i, int x) {
+      if (list.empty()) { text(x + 2, y, none, Colors::Gray); return; }
+      const Mover& v = list[i];
+      bool up = v.pct >= 0;
+      uint16_t c = up ? Colors::Green : Colors::Red;
+      text(x, y, v.symbol, Colors::White);
+      x += textWidth(v.symbol, Font::Normal) + 4;
+      smallTriangle(x, y + 2, up, c);
+      text(x + 7, y, moveText(v.pct), c);
+    });
+    if (r == 0) lap = len;
+  }
+  for (int x = 0; x < PANEL_W; x += 2) pixel(x, 16, dim);
+  return lap;
 }
 
 // ---------- sports ----------
