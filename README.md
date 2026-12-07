@@ -13,7 +13,7 @@ What one ticker takes, as built:
 | 64×32 RGB LED panel (Waveshare RGB-Matrix-P2.5-64×32) | [Amazon B0BRBGHFKQ](https://www.amazon.com/dp/B0BRBGHFKQ) | Comes with the HUB75 ribbon cable and power lead. |
 | ESP32-S3-N16R8 dev board | [Amazon B0CKXJLP4B](https://www.amazon.com/dp/B0CKXJLP4B) | The controller. |
 | 5 V USB-C power supply (optional) | [Amazon B0DPHHX2ZT](https://www.amazon.com/dp/B0DPHHX2ZT) | Any 5 V source works, as long as it supplies **3 A or more**. |
-| 8× M3 screws (16 mm and 8 mm) | | To assemble the 3D-printed housing (below). |
+| 8× M3 screws: 4× 16 mm, 4× 8 mm | | To assemble the 3D-printed housing (below). |
 | 3D-printed housing | [`enclosure/`](enclosure/) | Two parts, printed in PLA. |
 | Hookup wire, solder, heat-shrink or tape | | To connect the ribbon to the board, and for the power and ground wires. |
 | Multimeter (continuity mode) | | Not strictly needed, but it makes checking the wiring before power-up easy. |
@@ -33,7 +33,7 @@ GitHub shows the STL files as 3D models you can rotate: click one to see it.
 
 **Print settings used:** PLA, 0.4 mm nozzle, 0.2 mm layers, 6 walls, 25% infill, no supports. They were printed on a Bambu Lab P1S, but any printer with a bed of at least 160 mm works.
 
-**Assembly:** 8× M3 screws, a mix of 16 mm and 8 mm.
+**Assembly:** 8× M3 screws: 4× 16 mm and 4× 8 mm.
 
 ## Hardware
 
