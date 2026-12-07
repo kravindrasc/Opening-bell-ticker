@@ -6,7 +6,6 @@
 //   POST /api/brightness   brightness: preview {"value": 0-255}, or save with "save": true
 //   GET  /api/teams?league=nfl   ESPN team list, relayed (ESPN blocks direct browser access)
 //   GET  /api/frame        what's on the panel right now, as a 64x32 BMP
-//   POST /api/test-celebration   play a score celebration now (see handleTestCelebration)
 //   POST /api/restart      reboot
 //   POST /api/wifi-reset   forget WiFi and reboot into setup mode
 //   POST /update           firmware upload (.bin) — over-the-air update from the browser
@@ -230,33 +229,6 @@ static void handleTeams() {
   Serial.printf("[web] relayed %ld bytes of %s teams\n", bytes, path);
 }
 
-// Plays a score celebration without waiting for a real score (for testing / showing off).
-// Body (all optional): {"level": "big" | "normal" | "subtle", "eventId": "...", "home": true}
-// Without an eventId it uses the first game that has started.
-static void handleTestCelebration() {
-  JsonDocument in;
-  deserializeJson(in, server.arg("plain"));
-  String level = in["level"] | "normal";
-  ScoreEvent e;
-  e.level = level == "big" ? Celebration::Big : level == "subtle" ? Celebration::Subtle : Celebration::Normal;
-  e.home = in["home"] | true;
-  e.eventId = in["eventId"] | "";
-  lockData();
-  if (e.eventId.isEmpty()) {
-    for (auto& g : dataStore.games) {
-      if (g.state != "pre") { e.eventId = g.eventId; break; }
-    }
-  }
-  bool ok = !e.eventId.isEmpty();
-  for (auto& g : dataStore.games) {
-    if (g.eventId == e.eventId) e.ours = scorerIsOurs(g, e.home, settings.teams);
-  }
-  if (ok) dataStore.scoreEvents.push_back(e);
-  unlockData();
-  server.send(ok ? 200 : 404, "application/json",
-              ok ? "{\"eventId\":\"" + e.eventId + "\"}" : String("{\"error\":\"no game has started\"}"));
-}
-
 // The last crash, if any: the ESP32 saves a crash dump to flash when it crashes. This
 // returns the summary (which task, where, and the call chain as code addresses) so it
 // can be decoded against the firmware's symbols without a USB cable.
@@ -305,7 +277,6 @@ void webBegin() {
   server.on("/api/frame", HTTP_GET, handleFrame);
   server.on("/api/crash", HTTP_GET, handleCrash);
   server.on("/api/teams", HTTP_GET, handleTeams);
-  server.on("/api/test-celebration", HTTP_POST, handleTestCelebration);
   server.on("/api/restart", HTTP_POST, [] {
     server.send(200, "application/json", "{}");
     restartSoon();

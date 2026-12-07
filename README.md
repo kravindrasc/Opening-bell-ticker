@@ -144,8 +144,6 @@ The page has two parts: **Screens**, one expandable card per kind of screen, and
     - **Basketball:** only lead changes and the final buzzer get the effect, with a 3-second score blink.
     - **Afterwards** the new score stays yellow while the game holds for at least 10 seconds.
 
-    The Games card has a temporary "Test score effect" panel. To preview it without waiting for a real score, run `curl -X POST -H "Content-Type: application/json" -d '{"level":"big"}' http://ticker.local/api/test-celebration`. The level can be `big`, `normal` or `subtle`.
-
 **Settings.**
 
 - **Brightness:** the panel follows the slider as you drag and saves when you let go.

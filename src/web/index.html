@@ -224,20 +224,6 @@ body.drag-active { user-select: none; -webkit-user-select: none; }
         <div class="field"><label for="focusLive">Only show live games while one is on
           <div class="hint">The other screens pause until the game ends.</div></label>
           <div class="ctl"><label class="switch"><input type="checkbox" id="focusLive"><span></span></label></div></div>
-
-        <!-- TEMPORARY: score effect tester. Delete this block and the "test panel" script block below. -->
-        <div class="subgroup">
-          <h3>Test score effect <span class="badge">temporary</span></h3>
-          <div class="field"><label for="testGame">Game</label><div class="ctl"><select id="testGame"></select></div></div>
-          <div class="field"><label for="testSide">Team that scores</label><div class="ctl"><select id="testSide"></select></div></div>
-          <div class="field"><label for="testLevel">Effect</label><div class="ctl"><select id="testLevel">
-            <option value="big">Touchdown (fast border)</option>
-            <option value="normal">Score or run</option>
-            <option value="subtle">Basketball</option>
-          </select></div></div>
-          <div class="actions"><button class="btn primary" id="testBtn" type="button">Play on ticker</button></div>
-          <p class="hint">The ticker jumps to the game and plays the effect. The score itself doesn't change.</p>
-        </div>
       </div>
     </section>
   </div>
@@ -728,51 +714,8 @@ async function refreshStatus() {
     $('version').textContent = 'v' + status.version;
     $('nightNote').classList.toggle('hidden', !status.nightActive);
     if (cfg) { renderStocks(); renderTeams(); renderSummaries(); }
-    renderTestGames();
   } catch { $('status').textContent = 'Can\'t reach the ticker'; }
 }
-
-// ---------- test panel (TEMPORARY) ----------
-const DEFAULT_LEVEL = { nfl: 'big', 'college-football': 'big', mlb: 'normal', nba: 'subtle' };
-function renderTestGames() {
-  const sel = $('testGame');
-  const keep = sel.value;
-  const games = status?.games || [];
-  sel.replaceChildren(...games.map(g => new Option(
-    `${g.away} @ ${g.home} · ${g.state === 'in' ? 'live' : g.state === 'pre' ? 'upcoming' : 'final'}`, g.eventId)));
-  if (!games.length) sel.append(new Option('No games right now', ''));
-  if ([...sel.options].some(o => o.value === keep)) sel.value = keep;
-  else syncTestGame();
-  renderTestSides();
-}
-function renderTestSides() {
-  const g = status?.games?.find(x => x.eventId === $('testGame').value);
-  const keep = $('testSide').value;
-  const mine = abbr => g && cfg?.teams?.some(t => t.league === g.league && t.abbr === abbr);
-  // Same rule as the ticker: your team is green; if both teams are yours, home is green.
-  const both = g && mine(g.away) && mine(g.home);
-  const label = (abbr, side) => {
-    const green = both ? side === 'home' : mine(abbr);
-    return `${abbr} (${side}) · ${both ? 'both yours' : mine(abbr) ? 'your team' : 'opponent'}, ${green ? 'green' : 'red'}`;
-  };
-  $('testSide').replaceChildren(new Option(g ? label(g.away, 'away') : 'Away', 'away'), new Option(g ? label(g.home, 'home') : 'Home', 'home'));
-  if (keep) $('testSide').value = keep;
-}
-function syncTestGame() {  // pick the effect that sport would really get
-  const g = status?.games?.find(x => x.eventId === $('testGame').value);
-  if (g && DEFAULT_LEVEL[g.league]) $('testLevel').value = DEFAULT_LEVEL[g.league];
-}
-$('testGame').addEventListener('change', () => { syncTestGame(); renderTestSides(); });
-$('testBtn').addEventListener('click', async () => {
-  if (!$('testGame').value) { toast('No game to test with'); return; }
-  if (!cfg.celebrate) { toast('Turn on "Celebrate scores" (Games) and save first'); return; }
-  try {
-    await api('/api/test-celebration', {
-      eventId: $('testGame').value, home: $('testSide').value === 'home', level: $('testLevel').value,
-    });
-    toast('Playing on the ticker');
-  } catch { toast('Couldn\'t reach the ticker'); }
-});
 
 // decorative logo: a tiny LED grid
 (() => { const on = [1, 4, 6, 7, 9, 10, 13, 15, 16, 19, 20, 22, 25, 28, 31, 34];
