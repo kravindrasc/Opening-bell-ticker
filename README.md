@@ -1,8 +1,20 @@
-# LED Ticker
+# Opening Bell
 
-A 64×32 RGB LED ticker that rotates through **stock / index quotes**, a **world markets** screen
+Opening Bell is a 64×32 RGB LED ticker that rotates through **stock / index quotes**, a **world markets** screen
 (which exchanges are open) and **live scores** for your teams (NFL, NCAA football, MLB, NBA). One firmware does both. Each ticker is set up from a
 settings page on its own WiFi network: open `http://ticker.local` on any phone or laptop.
+
+## Materials
+
+What one ticker takes, as built:
+
+| Item | Link | Notes |
+|---|---|---|
+| 64×32 RGB LED panel (Waveshare RGB-Matrix-P2.5-64×32) | [Amazon B0BRBGHFKQ](https://www.amazon.com/dp/B0BRBGHFKQ) | Comes with the HUB75 ribbon cable and power lead. |
+| ESP32-S3-N16R8 dev board | [Amazon B0CKXJLP4B](https://www.amazon.com/dp/B0CKXJLP4B) | The controller. |
+| 5 V USB-C power supply (optional) | [Amazon B0DPHHX2ZT](https://www.amazon.com/dp/B0DPHHX2ZT) | Any 5 V source works, as long as it supplies **3 A or more**. |
+| Hookup wire, solder, heat-shrink or tape | | To connect the ribbon to the board, and for the power and ground wires. |
+| Multimeter (continuity mode) | | Not strictly needed, but it makes checking the wiring before power-up easy. |
 
 ## Hardware
 
