@@ -1,0 +1,566 @@
+// LED Ticker — stocks + live scores on a 64x32 HUB75 panel.
+//
+// Boot:   panel on -> join WiFi (or open the "Ticker-Setup" hotspot) -> sync clock
+//         -> start settings page at http://<hostname>.local -> start fetching data.
+// Loop:   rotate through screens (one per stock / per watched team's game),
+//         serve the settings page, apply brightness / night mode.
+#include <Arduino.h>
+#include <WiFi.h>
+#include <WiFiManager.h>
+#include <ESPmDNS.h>
+#include <time.h>
+#include "settings.h"
+#include "data.h"
+#include "display.h"
+#include "screens.h"
+#include "web.h"
+#include "diag.h"
+#include "markets.h"
+
+static const char* SETUP_AP = "Ticker-Setup";
+static const char* MARKETS_KEY = "#markets";  // the world markets screen ('#' is never in a symbol)
+static const char* CLOCK_KEY = "#clock";      // the clock screen
+
+struct Card {
+  bool isGame = false;
+  String key;  // stock symbol, ESPN event id, CLOCK_KEY or MARKETS_KEY; blank = the "No data" message
+  bool same(const Card& o) const { return isGame == o.isGame && key == o.key; }
+};
+
+// The marquee: each item is a slide. A slide holds for `rotateSeconds`, then the panel
+// scrolls left at a steady `scrollSpeed` until the next slide is in place.
+// The current and next slides are drawn into their own canvases first, then slid across.
+enum class Phase { Boot, Hold, Scroll };
+static const int SLIDE_GAP = 4;  // blank columns between slides while scrolling
+
+static Phase phase = Phase::Boot;
+static uint32_t phaseStart = 0;
+static Card current, upcoming;
+static Canvas* curSlide = nullptr;
+static Canvas* nextSlide = nullptr;
+static uint32_t bootInfoUntil = 0;
+volatile float lastScrollFps = 0;  // shown on /api/status, to check the animation is smooth
+volatile float lastScrollMaxGapMs = 0;  // longest pause between two frames of the last scroll
+
+// ---------- score celebrations ----------
+// When a watched game's score changes, the ticker jumps to that game and plays an effect:
+//   - A dotted border runs around the edge of the panel, alternating between the two halves
+//     of its pixels. GREEN if one of the owner's teams scored, RED if the opponent did.
+//     It's drawn at full brightness whatever the brightness setting (see renderCard).
+//   - Football scores and baseball runs: the scoring team's row also flashes in its team
+//     color. Touchdowns (Big) get a faster border. Both last 5s.
+//   - Basketball (lead changes / final): the score blinks yellow, with the border, for 3s.
+// Afterwards the new score stays yellow, and the game holds for at least 10s.
+struct ActiveCelebration {
+  bool on = false;
+  ScoreEvent event;
+  uint32_t start = 0;
+};
+static ActiveCelebration cel;
+static bool celAfterScroll = false;  // start the celebration once we've scrolled to the game
+static ScoreEvent pendingEvent;
+static const uint32_t CELEBRATION_HOLD_MS = 10000;
+// In "Only show live games" mode, each live game holds this long before the next one.
+static const uint32_t LIVE_HOLD_MS = 20000;
+
+struct BorderLook {
+  int phase = 0;  // 0 = no border, 1 / 2 = which half of the dotted border is lit
+  bool ours = true;
+};
+
+static uint32_t flashLength(const ScoreEvent& e) { return e.level == Celebration::Subtle ? 3000 : 5000; }
+
+// Is the score border showing right now? (The panel runs at full brightness while it is.)
+static bool borderActive(uint32_t now, const Card& current) {
+  return cel.on && current.isGame && current.key == cel.event.eventId && now - cel.start < flashLength(cel.event);
+}
+
+// Works out what the celebrating game should look like right now. Returns a number that
+// changes whenever the picture changes, so the loop knows when to redraw.
+static int celebrationLook(uint32_t now, GameHighlight& hl, BorderLook& border) {
+  hl = GameHighlight();
+  border = BorderLook();
+  if (!cel.on) return -1;
+  uint32_t e = now - cel.start;
+  hl.side = cel.event.home ? GameHighlight::Home : GameHighlight::Away;
+  border.ours = cel.event.ours;
+  bool subtle = cel.event.level == Celebration::Subtle;
+  if (e < flashLength(cel.event)) {
+    uint32_t borderStep = cel.event.level == Celebration::Big ? 150 : 250;
+    uint32_t rowStep = subtle ? 300 : 400;
+    border.phase = 1 + (e / borderStep) % 2;
+    if (subtle) hl.style = (e / rowStep) % 2 == 0 ? GameHighlight::ScoreYellow : GameHighlight::Plain;
+    else hl.style = (e / rowStep) % 2 == 0 ? GameHighlight::Solid : GameHighlight::Plain;
+    return (int)((e / borderStep) * 100 + e / rowStep);
+  }
+  hl.style = GameHighlight::ScoreYellow;
+  return 999999;
+}
+
+static void startCelebration(const ScoreEvent& e, uint32_t now) {
+  cel.on = true;
+  cel.event = e;
+  cel.start = now;
+}
+
+static uint8_t targetBrightness();
+
+// ---------- rotation ----------
+
+// The world markets screen, unless it's set to show only while US markets are closed
+// and the NYSE is open right now.
+static bool showMarketsScreen() {
+  if (!settings.marketsEnabled) return false;
+  if (!settings.marketsWhenUsClosed) return true;
+  Market m[MARKET_COUNT];
+  marketStatus(time(nullptr), m);
+  return !m[NYSE_INDEX].open;
+}
+
+// True while "Only show live games while one is on" is in effect (a watched game is live).
+// Call with the data lock held.
+static bool liveOnlyModeLocked() {
+  if (!settings.sportsEnabled || !settings.focusLive) return false;
+  for (auto& g : dataStore.games) {
+    if (g.state == "in") return true;
+  }
+  return false;
+}
+
+static std::vector<Card> buildCards() {
+  std::vector<Card> list;
+  lockData();
+  bool onlyLive = liveOnlyModeLocked();
+
+  bool clockSet = time(nullptr) >= 1700000000;  // no clock screen until NTP has set the time
+
+  // The kinds of screen go in the order chosen on the settings page.
+  for (auto& kind : settings.screenOrder) {
+    if (kind == "clock") {
+      if (settings.clockEnabled && !onlyLive && clockSet) list.push_back({false, CLOCK_KEY});
+    } else if (kind == "markets") {
+      if (!onlyLive && showMarketsScreen()) list.push_back({false, MARKETS_KEY});
+    } else if (kind == "stocks") {
+      if (settings.stocksEnabled && !onlyLive) {
+        for (auto& q : dataStore.stocks) list.push_back({false, q.symbol});
+      }
+    } else if (kind == "games") {
+      if (settings.sportsEnabled) {
+        for (auto& g : dataStore.games) {
+          if (!onlyLive || g.state == "in") list.push_back({true, g.eventId});
+        }
+      }
+    }
+  }
+  unlockData();
+  return list;
+}
+
+// The item after `after` in the rotation (the first one if `after` is gone).
+static Card cardAfter(const Card& after) {
+  std::vector<Card> list = buildCards();
+  if (list.empty()) return Card();
+  for (size_t i = 0; i < list.size(); i++) {
+    if (list[i].same(after)) return list[(i + 1) % list.size()];
+  }
+  return list[0];
+}
+
+// Draws a card from the latest data into a slide canvas.
+static void renderCard(const Card& c, Canvas* slide) {
+  setTarget(slide);
+  bool drawn = false;
+  BorderLook border;
+  if (c.key == CLOCK_KEY) {
+    drawClock();
+    drawn = true;
+  } else if (c.key == MARKETS_KEY) {
+    drawMarkets();
+    drawn = true;
+  } else if (!c.key.isEmpty()) {
+    lockData();
+    if (c.isGame) {
+      GameHighlight hl;
+      if (cel.on && cel.event.eventId == c.key) celebrationLook(millis(), hl, border);
+      for (auto& g : dataStore.games) {
+        if (g.eventId == c.key) { Game copy = g; unlockData(); drawGame(copy, hl); drawn = true; break; }
+      }
+    } else {
+      for (auto& q : dataStore.stocks) {
+        if (q.symbol == c.key) { StockQuote copy = q; unlockData(); drawStock(copy); drawn = true; break; }
+      }
+    }
+    if (!drawn) unlockData();
+  }
+  if (!drawn) drawMessage("No data", settings.hostname + ".local", WiFi.localIP().toString());
+  if (drawn && border.phase) {
+    // The panel switches to full brightness while the border shows, so dim everything
+    // else in software to the normal brightness, then draw the border at full strength.
+    dimCanvas(slide, targetBrightness());
+    drawBorder(slide, border.phase, border.ours ? rgb(0, 255, 0) : rgb(255, 0, 0));
+  }
+  setTarget(nullptr);
+}
+
+static void showMessage(const String& l1, const String& l2 = "", const String& l3 = "", uint16_t color = 0xFFFF) {
+  setTarget(nullptr);
+  drawMessage(l1, l2, l3, color);
+  show();
+}
+
+// ---------- brightness / night mode ----------
+
+bool isNightNow() {
+  time_t now = time(nullptr);
+  if (now < 1700000000) return false;  // clock not set yet
+  struct tm t;
+  localtime_r(&now, &t);
+  lockData();
+  bool enabled = settings.nightEnabled;
+  int h = t.tm_hour, s = settings.nightStart, e = settings.nightEnd;
+  unlockData();
+  if (!enabled || s == e) return false;
+  return s < e ? (h >= s && h < e) : (h >= s || h < e);  // handles 22 -> 7 wrap
+}
+
+static uint8_t targetBrightness() {
+  if (previewBrightness >= 0) return previewBrightness;
+  bool night = isNightNow();
+  lockData();
+  uint8_t b = night ? settings.nightBrightness : settings.brightness;
+  unlockData();
+  return b;
+}
+
+// ---------- boot loading bar ----------
+// While setup() waits on WiFi, the clock and the first data, a separate task keeps the
+// loading bar moving. Each boot step sets where the bar should be (`bootDone`) and how far
+// it may creep while that step is still waiting (`bootCap`), so it never looks frozen but
+// only gets near the end once the work is actually done.
+
+static volatile float bootDone = 0, bootCap = 0;
+static volatile bool bootAnimating = false, bootAnimStopped = true;
+static char bootLine1[24], bootLine2[24];  // fixed buffers: no allocation inside the critical section
+static uint16_t bootColor = 0xFFFF;
+static portMUX_TYPE bootMux = portMUX_INITIALIZER_UNLOCKED;
+
+static void bootTask(void*) {
+  float shown = 0;
+  uint32_t last = millis();
+  while (bootAnimating) {
+    uint32_t now = millis();
+    float dt = (now - last) / 1000.0f;
+    last = now;
+    float done = bootDone, cap = bootCap;
+    if (shown < done) shown = min(done, shown + dt * 1.5f);          // catch up quickly
+    else if (shown < cap) shown += (cap - shown) * min(1.0f, dt * 0.15f);  // creep, slowing down
+    portENTER_CRITICAL(&bootMux);
+    char l1[24], l2[24];
+    strlcpy(l1, bootLine1, sizeof(l1));
+    strlcpy(l2, bootLine2, sizeof(l2));
+    uint16_t color = bootColor;
+    portEXIT_CRITICAL(&bootMux);
+    setTarget(nullptr);
+    drawBootScreen(l1, l2, shown, color);
+    show();
+    vTaskDelay(pdMS_TO_TICKS(30));
+  }
+  bootAnimStopped = true;
+  vTaskDelete(nullptr);
+}
+
+// Moves the bar to `done` (0-1) and lets it creep toward `cap` until the next step.
+static void bootStep(const String& l1, const String& l2, float done, float cap, uint16_t color = 0xFFFF) {
+  portENTER_CRITICAL(&bootMux);
+  strlcpy(bootLine1, l1.c_str(), sizeof(bootLine1));
+  strlcpy(bootLine2, l2.c_str(), sizeof(bootLine2));
+  bootColor = color;
+  portEXIT_CRITICAL(&bootMux);
+  bootDone = done;
+  bootCap = cap;
+  if (!bootAnimating) {
+    bootAnimating = true;
+    bootAnimStopped = false;
+    xTaskCreatePinnedToCore(bootTask, "boot", 4096, nullptr, 1, nullptr, 1);
+  }
+}
+
+// Stops the animation (waiting for its last frame) so something else can use the panel.
+static void bootStop() {
+  bootAnimating = false;
+  while (!bootAnimStopped) delay(5);
+}
+
+// ---------- setup ----------
+
+// WiFiManager handles first-time setup (the "Ticker-Setup" hotspot). It's created once and
+// never deleted: it registers a WiFi event handler, and deleting it while WiFi events are
+// being delivered on another task can leave that handler pointing at freed memory.
+static WiFiManager* wifiManager = nullptr;
+
+static void connectWifi() {
+  WiFi.mode(WIFI_STA);
+  WiFi.setHostname(settings.hostname.c_str());
+  WiFi.onEvent([](WiFiEvent_t event, WiFiEventInfo_t info) {
+    if (event == ARDUINO_EVENT_WIFI_STA_DISCONNECTED) diagMark("wifi: disconnected (reason %d)", info.wifi_sta_disconnected.reason);
+    else if (event == ARDUINO_EVENT_WIFI_STA_GOT_IP) diagMark("wifi: got IP");
+    else if (event == ARDUINO_EVENT_WIFI_STA_LOST_IP) diagMark("wifi: lost IP");
+  });
+
+  wifiManager = new WiFiManager();
+  WiFiManager& wm = *wifiManager;
+  wm.setTitle("LED Ticker setup");
+  wm.setConnectTimeout(20);  // seconds per attempt
+  wm.setConnectRetries(3);   // a slow router (e.g. after a power cut) gets several chances
+  bool saved = wm.getWiFiIsSaved();
+  // With a home network already saved, don't sit in setup mode forever if it can't be
+  // reached (the router may still be starting up): give up after 3 minutes and restart.
+  if (saved) wm.setConfigPortalTimeout(180);
+  wm.setAPCallback([](WiFiManager*) {
+    diagMark("wifi: opened setup hotspot");
+    bootStop();
+    showMessage("WiFi setup", "Join WiFi:", SETUP_AP, Colors::Cyan);
+  });
+  diagMark("wifi: connecting (saved network: %s)", saved ? "yes" : "no");
+  if (!wm.autoConnect(SETUP_AP)) {
+    diagMark("wifi: could not connect, restarting");
+    bootStop();
+    showMessage("WiFi failed", "restarting...");
+    delay(3000);
+    ESP.restart();
+  }
+  diagMark("wifi: connected as %s", WiFi.localIP().toString().c_str());
+}
+
+static void syncClock() {
+  configTzTime(settings.tz.c_str(), "pool.ntp.org", "time.google.com");
+  for (int i = 0; i < 40 && time(nullptr) < 1700000000; i++) delay(250);
+}
+
+void setup() {
+  Serial.begin(115200);
+  delay(200);
+  diagBegin();
+  diagMark("boot: firmware %s", FIRMWARE_VERSION);
+  Serial.printf("\nLED Ticker %s\n", FIRMWARE_VERSION);
+  Serial.printf("[board] %s, flash %u MB, PSRAM %u MB\n", ESP.getChipModel(),
+                ESP.getFlashChipSize() / (1024 * 1024), ESP.getPsramSize() / (1024 * 1024));
+
+  dataInit();
+  loadSettings();
+
+  if (!displayBegin()) Serial.println("[display] init failed — check panel wiring / pins");
+  displaySetBrightness(settings.brightness);
+  curSlide = createCanvas();
+  nextSlide = createCanvas();
+  bootStep("TICKER", "connecting...", 0.10f, 0.50f, Colors::Cyan);
+
+  connectWifi();
+  String ip = WiFi.localIP().toString();
+  Serial.printf("[wifi] connected, http://%s/  (http://%s.local/)\n", ip.c_str(), settings.hostname.c_str());
+
+  bootStep("Connected", "syncing time", 0.55f, 0.75f, Colors::Green);
+  syncClock();
+  diagMark("clock: %s", time(nullptr) > 1700000000 ? "set" : "not set");
+
+  if (MDNS.begin(settings.hostname.c_str())) MDNS.addService("http", "tcp", 80);
+  webBegin();  // the settings page runs on its own task, so it never stalls the animation
+  startDataTask();
+
+  // Wait for the first prices or scores (at most 15 s), so the rotation starts with data.
+  bootStep("Connected", "loading data", 0.80f, 0.97f, Colors::Green);
+  for (uint32_t t0 = millis(); millis() - t0 < 15000;) {
+    lockData();
+    bool stocksOn = settings.stocksEnabled && !settings.stocks.empty();
+    bool sportsOn = settings.sportsEnabled && !settings.teams.empty();
+    bool any = dataStore.stocksUpdatedMs || dataStore.sportsUpdatedMs || (!stocksOn && !sportsOn);
+    unlockData();
+    if (any) break;
+    delay(100);
+  }
+  bootDone = 1.0f;
+  delay(700);  // let the bar fill
+  bootStop();
+
+  // Show where the settings page lives for a few seconds.
+  showMessage("Settings:", settings.hostname + ".local", ip, Colors::Cyan);
+  bootInfoUntil = millis() + 8000;
+  diagMark("boot: running");
+}
+
+void loop() {
+  uint32_t now = millis();
+
+  // Brightness and night mode (checked a few times a second).
+  // The panel normally runs at the user's brightness, but at full brightness while a score
+  // border shows (the rest of the picture is then dimmed in software, see renderCard).
+  static uint32_t lastBrightnessCheck = 0;
+  static int brightness = -1;  // the user's brightness (settings / night mode / slider preview)
+  static int applied = -1;     // what the panel is actually set to
+  static bool blanked = false;
+  if (brightness < 0 || now - lastBrightnessCheck >= 200) {
+    lastBrightnessCheck = now;
+    brightness = targetBrightness();
+  }
+  if (brightness == 0) {  // night mode: panel off
+    if (applied != 0) { displaySetBrightness(0); applied = 0; }
+    if (!blanked) { showMessage(""); blanked = true; }
+    delay(50);
+    return;
+  }
+  // Leaving full brightness: drop the panel back BEFORE redrawing undimmed, so there's
+  // never a frame of normal content at full brightness.
+  if (!borderActive(now, current) && applied != brightness) {
+    displaySetBrightness(brightness);
+    applied = brightness;
+  }
+  if (now < bootInfoUntil) { delay(20); return; }
+
+  lockData();
+  uint32_t holdMs = settings.rotateSeconds * 1000UL;
+  bool scrollOn = settings.scrollEnabled;
+  bool celebrateOn = settings.celebrate && settings.sportsEnabled;
+  int speed = max(10, (int)settings.scrollSpeed);
+  uint32_t version = dataStore.version;
+  bool liveOnly = liveOnlyModeLocked();
+  unlockData();
+  long minute = time(nullptr) / 60;
+
+  // What the slide on screen was drawn from, so a hold only redraws when something changed:
+  // new data (live scores), a new minute (pre-game times), or coming back from night mode.
+  static uint32_t drawnVersion = 0;
+  static long drawnMinute = -1;
+  static int drawnLook = -1;
+  GameHighlight hlNow;
+  BorderLook borderNow;
+  int look = (cel.on && current.isGame && current.key == cel.event.eventId) ? celebrationLook(now, hlNow, borderNow) : -1;
+  auto drawCurrent = [&]() {
+    renderCard(current, curSlide);
+    present(curSlide);
+    drawnVersion = version;
+    drawnMinute = minute;
+    drawnLook = look;
+  };
+
+  switch (phase) {
+    case Phase::Boot:
+      current = cardAfter(Card());
+      drawCurrent();
+      phase = Phase::Hold;
+      phaseStart = now;
+      break;
+
+    case Phase::Hold: {
+      // A watched team scored? Jump to that game (or celebrate here if it's already showing).
+      // A celebration that's still flashing gets to finish first.
+      if (!celAfterScroll && (!cel.on || now - cel.start > 6000)) {
+        ScoreEvent ev;
+        bool got = false, gameExists = false;
+        lockData();
+        if (!dataStore.scoreEvents.empty()) {
+          ev = dataStore.scoreEvents.front();
+          dataStore.scoreEvents.erase(dataStore.scoreEvents.begin());
+          got = true;
+          for (auto& g : dataStore.games) gameExists |= g.eventId == ev.eventId;
+        }
+        unlockData();
+        if (got && celebrateOn && gameExists) {
+          Card target{true, ev.eventId};
+          if (current.same(target)) {
+            startCelebration(ev, now);
+            phaseStart = now;
+            look = celebrationLook(now, hlNow, borderNow);
+          } else {
+            cel.on = false;
+            upcoming = target;
+            renderCard(upcoming, nextSlide);
+            phaseStart = now;
+            if (scrollOn) {
+              pendingEvent = ev;
+              celAfterScroll = true;
+              phase = Phase::Scroll;
+            } else {
+              std::swap(curSlide, nextSlide);
+              current = upcoming;
+              startCelebration(ev, now);
+              look = celebrationLook(now, hlNow, borderNow);
+              drawCurrent();
+            }
+            break;
+          }
+        }
+      }
+
+      if (blanked || version != drawnVersion || minute != drawnMinute || look != drawnLook) drawCurrent();
+      blanked = false;
+      bool celebrating = cel.on && current.isGame && current.key == cel.event.eventId;
+      uint32_t holdFor = holdMs;
+      if (current.isGame && liveOnly) holdFor = max(holdFor, LIVE_HOLD_MS);  // live games: no need to rush
+      if (celebrating) holdFor = max(holdFor, CELEBRATION_HOLD_MS);
+      if (now - phaseStart >= holdFor) {
+        upcoming = cardAfter(current);
+        if (upcoming.same(current)) {  // only one item: nothing to scroll to
+          phaseStart = now;
+          drawCurrent();
+          break;
+        }
+        cel.on = false;  // the celebration ends when its game moves off screen
+        renderCard(upcoming, nextSlide);
+        phaseStart = now;
+        if (scrollOn) {
+          phase = Phase::Scroll;
+        } else {
+          std::swap(curSlide, nextSlide);
+          current = upcoming;
+          present(curSlide);
+        }
+      }
+      delay(20);
+      break;
+    }
+
+    case Phase::Scroll: {
+      static int shownOffset = -1;
+      static uint32_t framesAtStart = 0, lastFrameUs = 0, maxGapUs = 0;
+      if (shownOffset < 0) { framesAtStart = framesPresented(); lastFrameUs = micros(); maxGapUs = 0; }
+      int distance = PANEL_W + SLIDE_GAP;
+      // Ease in and out: the move starts gently, speeds up through the middle, and settles
+      // gently into place. The whole move still takes distance / speed seconds. Progress is
+      // tied to the clock, so a late frame never slows the scroll down.
+      uint32_t durationMs = (uint32_t)distance * 1000 / speed;
+      float t = (now - phaseStart) / (float)durationMs;
+      float eased = 0.5f - 0.5f * cosf(PI * min(t, 1.0f));
+      int offset = (int)lroundf(eased * distance);
+      if (t >= 1.0f) {
+        uint32_t ms = max<uint32_t>(1, now - phaseStart);
+        lastScrollFps = (framesPresented() - framesAtStart) * 1000.0f / ms;
+        lastScrollMaxGapMs = maxGapUs / 1000.0f;
+        std::swap(curSlide, nextSlide);
+        current = upcoming;
+        if (celAfterScroll) {
+          startCelebration(pendingEvent, now);
+          celAfterScroll = false;
+          look = celebrationLook(now, hlNow, borderNow);
+        }
+        drawCurrent();  // redraw with the freshest data now that it's still
+        phase = Phase::Hold;
+        phaseStart = now;
+        shownOffset = -1;
+      } else if (offset != shownOffset) {
+        presentScroll(curSlide, nextSlide, offset, SLIDE_GAP);
+        shownOffset = offset;
+        uint32_t us = micros();
+        maxGapUs = max(maxGapUs, us - lastFrameUs);
+        lastFrameUs = us;
+      }
+      delay(1);
+      break;
+    }
+  }
+
+  // Entering full brightness: only AFTER the dimmed picture + border has been drawn.
+  if (borderActive(millis(), current) && applied != 255) {
+    displaySetBrightness(255);
+    applied = 255;
+  }
+}

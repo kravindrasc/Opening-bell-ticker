@@ -1,0 +1,199 @@
+# LED Ticker
+
+A 64×32 RGB LED ticker that rotates through **stock / index quotes**, a **world markets** screen
+(which exchanges are open) and **live scores** for your teams (NFL, NCAA football, MLB, NBA). One firmware does both. Each ticker is set up from a
+settings page on its own WiFi network: open `http://ticker.local` on any phone or laptop.
+
+## Hardware
+
+| Part | Notes |
+|---|---|
+| **Panel:** Waveshare RGB-Matrix-P2.5-64×32 (Amazon B0BRBGHFKQ) | 160×80 mm, HUB75 input, 1/16 scan. Comes with a ribbon cable and power lead. |
+| **Controller (gift build):** ESP32-S3-N16R8 dev board | 16 MB flash, 8 MB octal PSRAM. Jumper-wired to the panel (table below). Build env: `esp32s3_n16r8` (the default). |
+| **Controller (alt):** Adafruit MatrixPortal S3 | Plugs straight onto the panel's HUB75 header, so there's no wiring. Build env: `matrixportal_s3`. |
+| **Controller (alt):** any ESP32-WROOM dev board | Jumper-wired to the panel (table below). Build env: `esp32dev`. ESP32-C3 boards won't work. |
+| **Power:** 5 V, **3 A or more** | At full white the panel draws about 2–3 A. The ESP32's USB port can't supply that, so feed the panel's power lead directly. |
+
+### Wiring an ESP32-S3-N16R8 dev board (`esp32s3_n16r8`)
+
+All of the signal pins are on the board's **left header** (the side labelled 4, 5, 6, 7, 15, 16…), so the wires stay in one bundle.
+The panel's HUB75 **input** connector is the one whose arrows point away from it.
+
+| HUB75 | S3 GPIO | | HUB75 | S3 GPIO |
+|---|---|---|---|---|
+| R1 | 4 | | A | 17 |
+| G1 | 5 | | B | 18 |
+| B1 | 6 | | C | 8 |
+| R2 | 7 | | D | 9 |
+| G2 | 15 | | E | leave unconnected (1/16-scan panel) |
+| B2 | 16 | | LAT | 10 |
+| CLK | 12 | | OE | 11 |
+| GND | GND | | | |
+
+On our panel, green and blue came out swapped with this wiring. `platformio.ini` corrects for it by exchanging the G and B pin numbers, so wire it exactly as the table shows. If green shows as blue on another panel, see Troubleshooting.
+
+Tie the panel's 5 V supply ground to the board's GND. These pins steer clear of everything the N16R8 module reserves:
+
+- **26–32:** flash
+- **33–37:** octal PSRAM
+- **0, 3, 45, 46:** boot strapping
+- **19/20:** USB
+- **43/44:** serial
+- **38/48:** the on-board RGB LED
+
+**USB ports:** most N16R8 boards have two USB-C ports. Use the one labelled **COM** or **UART** for uploading and the serial log. Power the board from the panel's 5 V supply (into the **5V** pin) once it's in the enclosure.
+
+At boot the serial log prints `[board] ESP32-S3, flash 16 MB, PSRAM 8 MB`. If it reports PSRAM as 0 MB, the board isn't actually an N16R8. The ticker still works, because it doesn't need PSRAM.
+
+### Wiring a plain ESP32 dev board (`esp32dev`)
+
+The panel's HUB75 **input** connector is the one whose arrows point away from it.
+
+| HUB75 | ESP32 GPIO | | HUB75 | ESP32 GPIO |
+|---|---|---|---|---|
+| R1 | 25 | | A | 23 |
+| G1 | 26 | | B | 19 |
+| B1 | 27 | | C | 5 |
+| R2 | 14 | | D | 17 |
+| G2 | 12 | | E | leave unconnected (1/16-scan panel) |
+| B2 | 13 | | LAT | 4 |
+| CLK | 16 | | OE | 15 |
+| GND | GND | | | |
+
+Tie the panel's 5 V supply ground to the ESP32's GND.
+
+## Flashing
+
+Install [PlatformIO](https://platformio.org/) (the VS Code extension or the `pio` CLI), then run:
+
+```bash
+pio run -e esp32s3_n16r8 -t upload
+```
+
+Or, for the other boards:
+
+```bash
+pio run -e matrixportal_s3 -t upload
+```
+
+```bash
+pio run -e esp32dev -t upload
+```
+
+To watch the serial log:
+
+```bash
+pio device monitor
+```
+
+The settings page (`src/web/index.html`) is baked into the firmware, so one upload covers everything.
+
+## First-time setup (what the recipient does)
+
+1. Plug it in. The panel shows **"WiFi setup — Join WiFi network Ticker-Setup"**.
+2. On a phone, join the `Ticker-Setup` WiFi network. A setup page pops up. Pick the home network and enter its password.
+3. The ticker restarts, joins the network (a loading bar along the bottom brightens as it connects, sets its clock and loads data), and shows its address for a few seconds: `ticker.local` and its IP.
+4. Open `http://ticker.local` (or the IP) to add stocks and teams.
+
+Use **Device → Change WiFi network** to start over on a new network.
+
+## The settings page
+
+The page has two parts: **Screens**, one expandable card per kind of screen, and **Settings**, which apply to all of them.
+
+**Screens.** Each card has an on/off switch and a one-line summary; tap it to open its settings. Drag a card by its grip (or focus the grip and use the arrow keys) to change the order the screens appear in on the ticker. The default order is Clock, Stocks, World markets, Games. The order is saved with the Save button.
+
+- **Clock:** the local time (12-hour, big digits) and the date, once per rotation. It updates while it's on screen when the minute changes.
+- **Stocks & indices:** add any Yahoo Finance symbol (`AAPL`, `SPY`, `^GSPC`, `BTC-USD`), set a short label for the panel, and reorder. Live prices show next to each symbol. The optional Finnhub API key (a backup stock source) is here too.
+- **World markets:** one screen listing six exchanges (JPX, HKEX, SSE, XETRA, LSE, NYSE) with a green dot when open and a red dot when closed. It works from each exchange's hours, lunch breaks and daylight saving time, plus holidays: the NYSE's holiday rules are built in, and every exchange is also checked against Yahoo Finance's market-time feed every 15 minutes, which skips holidays (including lunar-calendar ones in Hong Kong and Shanghai) and knows early closes. Without internet, it falls back to the built-in hours and NYSE holidays. "Only while US markets are closed" hides it during NYSE trading hours.
+- **Games:** pick a league and search for teams. The ticker fetches the team list from ESPN (ESPN blocks browsers from fetching it directly), and the page remembers each list for a week. The college football list is large, so the first search takes a few seconds. "Celebrate scores" and "Only show live games while one is on" are here too.
+  - **Celebrate scores:** when a watched team scores, the ticker jumps to that game:
+    - **Border:** a dotted border flashes around the edge of the panel, green if your team scored and red if the opponent did. It always runs at full brightness, whatever the brightness setting.
+    - **Football scores and baseball runs:** the scoring team's row also flashes in its team color for 5 seconds. Touchdowns get a faster border.
+    - **Basketball:** only lead changes and the final buzzer get the effect, with a 3-second score blink.
+    - **Afterwards** the new score stays yellow while the game holds for at least 10 seconds.
+
+    The Games card has a temporary "Test score effect" panel. To preview it without waiting for a real score, run `curl -X POST -H "Content-Type: application/json" -d '{"level":"big"}' http://ticker.local/api/test-celebration`. The level can be `big`, `normal` or `subtle`.
+
+**Settings.**
+
+- **Brightness:** the panel follows the slider as you drag and saves when you let go.
+- **Night mode:** dim or switch the panel off between two hours.
+- **Rotation:** how long each screen pauses, whether screens scroll to the next one (marquee) or switch instantly, scroll speed, and bold text.
+- **Device:** time zone, device name (changes the `.local` address), restart, change WiFi network.
+- **Firmware:** upload a new `firmware.bin` over WiFi. See *Updating gifted devices* below.
+
+## What the screens look like
+
+```
+Stock                     Football (live)           Baseball (live)
+┌────────────────────┐    ┌────────────────────┐    ┌────────────────────┐
+│S&P500             ☾│    │▌NE ▬            14 │    │▌NYY              3 │
+│7,297.49            │    │▌LAC             10 │    │▌BOS              5 │
+│▲ 1.60%             │    │Q3 4:32             │    │BOT 7           ◇   │
+│                    │    │2nd & 9 NE 25       │    │2-1 ●●○       ◆   ◇ │
+└────────────────────┘    └────────────────────┘    └────────────────────┘
+```
+`☾` = market closed (blue moon), `▌` = team color, `▬` = has the ball, `◆/◇` = runner on / empty base, `●` = outs.
+A team's next game is shown once it's within 7 days, so teams that are out of season drop out of the rotation.
+Before a game, the screen shows each team's record, the start time (`SUN 4:25P`), and the TV network.
+After it, the screen shows `FINAL` with the losing score dimmed.
+
+## How it works
+
+```
+src/
+  main.cpp        boot (WiFi → clock → web → data), screen rotation, night mode
+  settings.*      the saved settings (/config.json on flash)
+  data.*          shared data model + background fetch task (core 0)
+  stocks.cpp      Yahoo Finance quotes, Finnhub fallback
+  markets.cpp     which world exchanges are open: hours, lunch breaks, DST, NYSE holidays
+  markets_fetch.cpp  Yahoo market-time feed (each exchange's next session, so holidays show)
+  sports.cpp      ESPN scoreboard + "next game" lookups — all ESPN parsing lives here
+  http_util.*     HTTPS GET that streams JSON through a filter (ESPN responses can be >1 MB)
+  display.*       drawing helpers over the HUB75 driver (fonts, colors, double buffering)
+  screens.*       the stock / markets / game / message layouts
+  web.*           settings page + JSON API
+  web/index.html  the settings page itself (plain HTML/CSS/JS, no build step)
+```
+
+**Data sources.** Neither needs an account, but both are unofficial APIs, so expect to patch one someday:
+
+- **Scores:** ESPN's public site API (`site.api.espn.com/.../scoreboard`).
+- **Quotes:** Yahoo Finance's chart endpoint (`query1.finance.yahoo.com/v8/finance/chart/...`). A Finnhub key is an optional backup for plain stocks; it can't do indices.
+
+**Refresh rates.**
+
+- **Stocks:** every 60 s while the market is open, every 30 min while it's closed.
+- **Markets:** Yahoo market-time feed every 15 min (2 min after a failure); the open/closed dots themselves update from the clock on every rotation.
+- **Sports:** every 20 s during a live game, 60 s when a game starts within 30 min, otherwise every 5 min.
+
+The fetch task runs on its own core, so slow network calls never freeze the display.
+
+## Updating gifted devices
+
+1. Build with `pio run -e <env>`. The file lands at `.pio/build/<env>/firmware.bin`.
+2. Send that file to the recipient, or have them build it from this repo.
+3. On the settings page, use **Firmware → Update**. Saved settings and WiFi are kept.
+
+Bump `FIRMWARE_VERSION` in `platformio.ini` with each release so the settings page shows which version is running.
+
+## Troubleshooting
+
+| Symptom | Try |
+|---|---|
+| Panel stays black but the serial log looks fine | Add `-DPANEL_DRIVER_FM6126A` to `build_flags` (some panel batches use that driver chip). |
+| Image shifted by a pixel or ghosting | In `display.cpp`, flip `cfg.clkphase` to `true`. |
+| Colors swapped (e.g. green shows as blue, or red as blue) | In `platformio.ini`, swap the two affected pin numbers for your env, in both rows (e.g. `PIN_G1`/`PIN_B1` and `PIN_G2`/`PIN_B2`). Pure red, green and blue on the panel tell you which pair is swapped. |
+| Sparkles, garbled pixels or wrong colors with jumper wires | Keep the wires short (under about 15 cm). The panel expects 5 V logic, and the S3 drives 3.3 V, which works on most panels but gets marginal over long wires. A 74HCT245 level-shifter board fixes it for good. |
+| Random resets when the screen is bright | The power supply is too weak. Use 5 V / 3 A+ and lower the brightness. |
+| `ticker.local` doesn't open (often on Android) | Use the IP shown on the panel at boot. |
+| Stocks stuck on "loading…" | Yahoo may be rate-limiting. Add a Finnhub key under Device. |
+
+## Ideas / next up
+
+- Team logos as tiny bitmaps
+- Weather screen
+- Auto-update from GitHub Releases (devices check for new firmware themselves)
+- Button support on the MatrixPortal (skip / pause / show IP)
+- NHL (one line in `leaguePath()` plus a period label)

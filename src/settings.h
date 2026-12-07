@@ -1,0 +1,62 @@
+// Everything the owner can change from the settings web page.
+// Stored as /config.json on the device's flash, so it survives power cycles.
+#pragma once
+#include <Arduino.h>
+#include <ArduinoJson.h>
+#include <vector>
+
+struct StockItem {
+  String symbol;  // e.g. "AAPL", "^GSPC"
+  String label;   // what to show on the panel, e.g. "S&P500" (blank = symbol)
+};
+
+struct TeamItem {
+  String league;  // "nfl", "college-football", "mlb", "nba"
+  String id;      // ESPN team id
+  String abbr;    // e.g. "NE"
+  String name;    // e.g. "New England Patriots" (for the web page only)
+};
+
+// The four kinds of screen, in the order the owner chose on the settings page.
+static const char* const SCREEN_KINDS[4] = {"clock", "stocks", "markets", "games"};  // default order
+
+struct Settings {
+  std::vector<String> screenOrder = {"clock", "stocks", "markets", "games"};
+  bool stocksEnabled = true;
+  bool sparkline = true;         // stock screens: a chart of the session in the top-right corner
+  bool sportsEnabled = true;
+  bool clockEnabled = true;      // clock screen, once per rotation
+  bool marketsEnabled = true;    // world markets open/closed screen, once per rotation
+  bool marketsWhenUsClosed = true;  // ...but only while the NYSE is closed (overnight / weekends)
+  std::vector<StockItem> stocks;
+  std::vector<TeamItem> teams;
+
+  uint8_t brightness = 80;       // 0-255
+  uint16_t rotateSeconds = 5;    // how long each item pauses before moving on
+  bool scrollEnabled = true;     // slide to the next item (false = switch instantly)
+  uint8_t scrollSpeed = 60;      // pixels per second; 60 = about 1 second per transition
+  bool focusLive = true;         // while a watched game is live, only rotate live games
+  bool celebrate = true;
+  uint8_t boldText = 0;          // 0 = off, 1 = scores & prices bold, 2 = all large text bold         // jump to a game and flash the score when a watched team scores
+
+  bool nightEnabled = false;
+  uint8_t nightStart = 22;       // hour, 0-23
+  uint8_t nightEnd = 7;
+  uint8_t nightBrightness = 0;   // 0 = panel off overnight
+
+  String tz = "EST5EDT,M3.2.0,M11.1.0";  // POSIX timezone string
+  String hostname = "ticker";            // reachable at http://ticker.local
+  String finnhubKey;                     // optional fallback stock source
+};
+
+extern Settings settings;
+
+void settingsDefaults(Settings& s);
+bool loadSettings();
+bool saveSettings();
+void settingsToJson(const Settings& s, JsonDocument& doc);
+// Applies whatever fields are present in `in`. Returns false if the JSON is unusable.
+bool settingsFromJson(Settings& s, JsonVariantConst in);
+
+// ESPN URL path for a league key, e.g. "nfl" -> "football/nfl"
+const char* leaguePath(const String& league);

@@ -1,0 +1,152 @@
+#include "settings.h"
+#include <LittleFS.h>
+
+Settings settings;
+
+static const char* CONFIG_PATH = "/config.json";
+
+const char* leaguePath(const String& league) {
+  if (league == "nfl") return "football/nfl";
+  if (league == "college-football") return "football/college-football";
+  if (league == "mlb") return "baseball/mlb";
+  if (league == "nba") return "basketball/nba";
+  return nullptr;
+}
+
+void settingsDefaults(Settings& s) {
+  s = Settings();
+  s.stocks = {{"^GSPC", "S&P500"}, {"^DJI", "DOW"}, {"^IXIC", "NASDAQ"}, {"AAPL", ""}, {"MSFT", ""}};
+  s.teams = {{"nfl", "17", "NE", "New England Patriots"}, {"mlb", "2", "BOS", "Boston Red Sox"}};
+}
+
+void settingsToJson(const Settings& s, JsonDocument& doc) {
+  doc["stocksEnabled"] = s.stocksEnabled;
+  doc["sparkline"] = s.sparkline;
+  doc["sportsEnabled"] = s.sportsEnabled;
+  JsonArray order = doc["screenOrder"].to<JsonArray>();
+  for (auto& k : s.screenOrder) order.add(k);
+  doc["clockEnabled"] = s.clockEnabled;
+  doc["marketsEnabled"] = s.marketsEnabled;
+  doc["marketsWhenUsClosed"] = s.marketsWhenUsClosed;
+  JsonArray stocks = doc["stocks"].to<JsonArray>();
+  for (auto& st : s.stocks) {
+    JsonObject o = stocks.add<JsonObject>();
+    o["symbol"] = st.symbol;
+    o["label"] = st.label;
+  }
+  JsonArray teams = doc["teams"].to<JsonArray>();
+  for (auto& t : s.teams) {
+    JsonObject o = teams.add<JsonObject>();
+    o["league"] = t.league;
+    o["id"] = t.id;
+    o["abbr"] = t.abbr;
+    o["name"] = t.name;
+  }
+  doc["brightness"] = s.brightness;
+  doc["rotateSeconds"] = s.rotateSeconds;
+  doc["scrollEnabled"] = s.scrollEnabled;
+  doc["scrollSpeed"] = s.scrollSpeed;
+  doc["celebrate"] = s.celebrate;
+  doc["boldText"] = s.boldText;
+  doc["focusLive"] = s.focusLive;
+  doc["nightEnabled"] = s.nightEnabled;
+  doc["nightStart"] = s.nightStart;
+  doc["nightEnd"] = s.nightEnd;
+  doc["nightBrightness"] = s.nightBrightness;
+  doc["tz"] = s.tz;
+  doc["hostname"] = s.hostname;
+  doc["finnhubKey"] = s.finnhubKey;
+}
+
+bool settingsFromJson(Settings& s, JsonVariantConst in) {
+  if (!in.is<JsonObjectConst>()) return false;
+
+  if (in["stocksEnabled"].is<bool>()) s.stocksEnabled = in["stocksEnabled"];
+  if (in["sparkline"].is<bool>()) s.sparkline = in["sparkline"];
+  if (in["sportsEnabled"].is<bool>()) s.sportsEnabled = in["sportsEnabled"];
+  if (in["screenOrder"].is<JsonArrayConst>()) {
+    // Keep the known kinds in the order given (once each), then add any that were left out.
+    std::vector<String> order;
+    auto known = [](const String& k) { for (auto* x : SCREEN_KINDS) if (k == x) return true; return false; };
+    auto has = [&](const String& k) { for (auto& x : order) if (x == k) return true; return false; };
+    for (JsonVariantConst v : in["screenOrder"].as<JsonArrayConst>()) {
+      String k = v | "";
+      if (known(k) && !has(k)) order.push_back(k);
+    }
+    for (auto* x : SCREEN_KINDS) if (!has(x)) order.push_back(x);
+    s.screenOrder = order;
+  }
+  if (in["clockEnabled"].is<bool>()) s.clockEnabled = in["clockEnabled"];
+  if (in["marketsEnabled"].is<bool>()) s.marketsEnabled = in["marketsEnabled"];
+  if (in["marketsWhenUsClosed"].is<bool>()) s.marketsWhenUsClosed = in["marketsWhenUsClosed"];
+
+  if (in["stocks"].is<JsonArrayConst>()) {
+    s.stocks.clear();
+    for (JsonObjectConst o : in["stocks"].as<JsonArrayConst>()) {
+      String sym = o["symbol"] | "";
+      sym.trim();
+      sym.toUpperCase();
+      if (sym.isEmpty() || s.stocks.size() >= 30) continue;
+      String label = o["label"] | "";
+      label.trim();
+      s.stocks.push_back({sym, label});
+    }
+  }
+
+  if (in["teams"].is<JsonArrayConst>()) {
+    s.teams.clear();
+    for (JsonObjectConst o : in["teams"].as<JsonArrayConst>()) {
+      TeamItem t{o["league"] | "", o["id"] | "", o["abbr"] | "", o["name"] | ""};
+      if (!leaguePath(t.league) || t.id.isEmpty() || s.teams.size() >= 20) continue;
+      s.teams.push_back(t);
+    }
+  }
+
+  if (in["brightness"].is<int>()) s.brightness = constrain(in["brightness"].as<int>(), 0, 255);
+  if (in["rotateSeconds"].is<int>()) s.rotateSeconds = constrain(in["rotateSeconds"].as<int>(), 2, 120);
+  if (in["scrollEnabled"].is<bool>()) s.scrollEnabled = in["scrollEnabled"];
+  if (in["scrollSpeed"].is<int>()) s.scrollSpeed = constrain(in["scrollSpeed"].as<int>(), 10, 200);
+  if (in["focusLive"].is<bool>()) s.focusLive = in["focusLive"];
+  if (in["celebrate"].is<bool>()) s.celebrate = in["celebrate"];
+  if (in["boldText"].is<int>()) s.boldText = constrain(in["boldText"].as<int>(), 0, 2);
+  if (in["nightEnabled"].is<bool>()) s.nightEnabled = in["nightEnabled"];
+  if (in["nightStart"].is<int>()) s.nightStart = constrain(in["nightStart"].as<int>(), 0, 23);
+  if (in["nightEnd"].is<int>()) s.nightEnd = constrain(in["nightEnd"].as<int>(), 0, 23);
+  if (in["nightBrightness"].is<int>()) s.nightBrightness = constrain(in["nightBrightness"].as<int>(), 0, 255);
+  if (in["tz"].is<const char*>() && strlen(in["tz"]) > 0) s.tz = in["tz"].as<const char*>();
+  if (in["hostname"].is<const char*>() && strlen(in["hostname"]) > 0) s.hostname = in["hostname"].as<const char*>();
+  if (in["finnhubKey"].is<const char*>()) s.finnhubKey = in["finnhubKey"].as<const char*>();
+  return true;
+}
+
+bool loadSettings() {
+  settingsDefaults(settings);
+  if (!LittleFS.begin(true)) {
+    Serial.println("[settings] LittleFS mount failed, using defaults");
+    return false;
+  }
+  File f = LittleFS.open(CONFIG_PATH, "r");
+  if (!f) {
+    Serial.println("[settings] no saved config, using defaults");
+    return false;
+  }
+  JsonDocument doc;
+  DeserializationError err = deserializeJson(doc, f);
+  f.close();
+  if (err) {
+    Serial.printf("[settings] bad config.json (%s), using defaults\n", err.c_str());
+    return false;
+  }
+  settingsFromJson(settings, doc.as<JsonVariantConst>());
+  return true;
+}
+
+bool saveSettings() {
+  JsonDocument doc;
+  settingsToJson(settings, doc);
+  File f = LittleFS.open(CONFIG_PATH, "w");
+  if (!f) return false;
+  serializeJson(doc, f);
+  f.close();
+  return true;
+}

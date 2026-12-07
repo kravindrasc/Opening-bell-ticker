@@ -1,0 +1,94 @@
+// Shared data model: what the fetchers produce and the screens draw.
+// The fetch task (core 0) writes it, the display loop (core 1) reads it,
+// so all access goes through lockData()/unlockData().
+#pragma once
+#include <Arduino.h>
+#include <vector>
+
+struct StockQuote {
+  String symbol;
+  String label;        // display name
+  float price = 0;
+  float change = 0;    // vs previous close
+  float changePct = 0;
+  bool marketOpen = false;
+  bool ok = false;     // false until the first successful fetch
+  // Sparkline: the latest session (or the last one, while closed) in SPARK_COLS columns
+  // of equal time, each holding the last price in it. NAN = no price yet (later in the day).
+  static const int SPARK_COLS = 20;
+  float spark[SPARK_COLS];
+  bool hasSpark = false;  // false when the quote came from Finnhub (no intraday prices)
+  StockQuote() { for (auto& v : spark) v = NAN; }
+};
+
+struct TeamLine {
+  String id;
+  String abbr;
+  String score;        // blank before the game
+  String record;       // e.g. "8-3"
+  String color;        // hex "0b2265" from ESPN (may be blank)
+  String altColor;
+  bool hasBall = false;  // football possession
+};
+
+enum class Sport : uint8_t { Football, Baseball, Basketball };
+
+struct Game {
+  String eventId;
+  String league;       // "nfl", "college-football", "mlb", "nba"
+  Sport sport = Sport::Football;
+  String state;        // "pre", "in", "post"
+  String statusName;   // ESPN status.type.name, e.g. STATUS_HALFTIME
+  String shortDetail;  // ESPN's own one-liner, e.g. "0:34 - 4th"
+  int period = 0;
+  String clock;        // "4:32"
+  time_t start = 0;    // kickoff, UTC epoch
+  String broadcast;    // "CBS"
+  TeamLine away, home;
+
+  // football
+  String downDistance; // "2nd & 9"
+  String ballOn;       // "NE 25"
+  bool redZone = false;
+  // baseball
+  int balls = 0, strikes = 0, outs = 0;
+  bool onFirst = false, onSecond = false, onThird = false;
+};
+
+// A watched game's score changed in a way worth celebrating on the panel.
+enum class Celebration : uint8_t { Subtle, Normal, Big };
+struct ScoreEvent {
+  String eventId;
+  bool home;          // which team scored (or took the lead)
+  Celebration level;  // Big = touchdown, Normal = other football scores / runs, Subtle = basketball
+  bool ours = true;   // true if the scoring team is one the owner watches (green), else red
+};
+
+struct TeamItem;
+// Border color rule: green (true) when the team that scored is one of yours, red when it's
+// the opponent. If both teams are yours, the home team counts as yours (green).
+bool scorerIsOurs(const Game& g, bool homeScored, const std::vector<TeamItem>& watched);
+
+struct DataStore {
+  std::vector<StockQuote> stocks;
+  std::vector<Game> games;
+  uint32_t stocksUpdatedMs = 0;
+  uint32_t sportsUpdatedMs = 0;
+  String lastError;
+  uint32_t version = 0;  // bumped on every update, so the display knows when to redraw
+  std::vector<ScoreEvent> scoreEvents;  // waiting to be celebrated by the display
+};
+
+extern DataStore dataStore;
+void dataInit();
+void lockData();
+void unlockData();
+
+// Background fetch task. requestRefresh() makes it re-fetch right away (e.g. after settings change).
+void startDataTask();
+void requestRefresh();
+
+// Fetchers (stocks.cpp / sports.cpp). They do network I/O and must not hold the lock.
+bool fetchQuote(const String& symbol, const String& finnhubKey, StockQuote& out);
+bool fetchScoreboard(const String& league, std::vector<Game>& out);
+bool fetchNextGame(const String& league, const String& teamId, Game& out);

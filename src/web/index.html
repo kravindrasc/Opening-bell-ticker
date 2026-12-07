@@ -1,0 +1,801 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>LED Ticker</title>
+<style>
+:root {
+  --bg: #f4f4f1; --card: #ffffff; --text: #1c1c1a; --muted: #6b6b66; --line: #e4e3de;
+  --accent: #e8590c; --accent-text: #fff; --up: #138a3d; --down: #c92a2a; --chip: #efeee9;
+  --live: #e8590c; --radius: 14px;
+}
+@media (prefers-color-scheme: dark) {
+  :root { --bg: #121211; --card: #1c1c1a; --text: #f0efe9; --muted: #9a9992; --line: #2c2c29;
+    --accent: #ff7a2e; --accent-text: #160b04; --up: #3fcf6e; --down: #ff6b6b; --chip: #262624; --live: #ff7a2e; }
+}
+* { box-sizing: border-box; }
+html { -webkit-text-size-adjust: 100%; }
+body { margin: 0; background: var(--bg); color: var(--text);
+  font: 15px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+main { max-width: 640px; margin: 0 auto; padding: 20px 16px 120px; }
+header { display: flex; align-items: center; gap: 12px; margin-bottom: 18px; }
+.logo { width: 40px; height: 40px; border-radius: 10px; background: #111; display: grid;
+  grid-template-columns: repeat(6, 1fr); gap: 2px; padding: 6px; flex: none; }
+.logo i { border-radius: 50%; background: #333; }
+.logo i.on { background: var(--accent); }
+h1 { font-size: 22px; margin: 0; letter-spacing: -0.01em; }
+.sub { color: var(--muted); font-size: 13px; }
+section { background: var(--card); border: 1px solid var(--line); border-radius: var(--radius);
+  padding: 16px; margin-bottom: 14px; }
+.sec-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 12px; }
+h2 { font-size: 16px; margin: 0; }
+.hint { color: var(--muted); font-size: 13px; margin: 4px 0 0; }
+.list { list-style: none; margin: 0 0 12px; padding: 0; }
+.row { display: flex; align-items: center; gap: 10px; padding: 9px 0; border-top: 1px solid var(--line); }
+.row:first-child { border-top: 0; }
+.row .main { flex: 1; min-width: 0; }
+.row .title { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.row .meta { color: var(--muted); font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.swatch { width: 6px; align-self: stretch; border-radius: 3px; flex: none; background: var(--line); }
+.sym { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-weight: 700; }
+.up { color: var(--up); } .down { color: var(--down); }
+.live { color: var(--live); font-weight: 600; }
+.badge { font-size: 11px; font-weight: 700; letter-spacing: .04em; padding: 2px 6px; border-radius: 6px;
+  background: var(--chip); color: var(--muted); text-transform: uppercase; }
+.icon-btns { display: flex; gap: 2px; flex: none; }
+button { font: inherit; cursor: pointer; border: 0; border-radius: 10px; }
+.icon { width: 34px; height: 34px; background: transparent; color: var(--muted); font-size: 16px; }
+.icon:hover { background: var(--chip); color: var(--text); }
+.icon:disabled { opacity: .25; pointer-events: none; }
+.btn { padding: 10px 16px; background: var(--chip); color: var(--text); font-weight: 600; }
+.btn.primary { background: var(--accent); color: var(--accent-text); }
+.btn.danger { color: var(--down); }
+input[type=text], input[type=password], input[type=number], select {
+  font: inherit; color: var(--text); background: var(--bg); border: 1px solid var(--line);
+  border-radius: 10px; padding: 9px 12px; width: 100%; min-width: 0; }
+input:focus, select:focus { outline: 2px solid var(--accent); outline-offset: -1px; }
+.add { display: flex; gap: 8px; }
+.add input { flex: 1; }
+.label-input { padding: 4px 8px !important; font-size: 13px; max-width: 120px; }
+.chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
+.chip { padding: 6px 10px; background: var(--chip); color: var(--text); font-size: 13px; border-radius: 999px; }
+.chip:hover { outline: 1px solid var(--line); }
+.seg { display: flex; background: var(--chip); border-radius: 10px; padding: 3px; margin-bottom: 10px; }
+.seg button { flex: 1; padding: 7px 4px; background: transparent; color: var(--muted); font-weight: 600; font-size: 13px; border-radius: 8px; }
+.seg button.on { background: var(--card); color: var(--text); box-shadow: 0 1px 2px rgba(0,0,0,.12); }
+.results { margin-top: 6px; border: 1px solid var(--line); border-radius: 10px; overflow: hidden; }
+.results:empty { display: none; }
+.result { display: flex; align-items: center; gap: 10px; width: 100%; padding: 9px 12px; background: var(--card);
+  color: var(--text); text-align: left; border-radius: 0; border-top: 1px solid var(--line); }
+.result:first-child { border-top: 0; }
+.result:hover { background: var(--chip); }
+.result .swatch { width: 14px; height: 14px; align-self: center; border-radius: 4px; }
+.field { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 10px 0; border-top: 1px solid var(--line); }
+.field:first-of-type { border-top: 0; }
+.field > label { flex: 1; }
+.field .ctl { flex: none; width: 50%; max-width: 220px; display: flex; align-items: center; gap: 8px; justify-content: flex-end; }
+.field .ctl:has(> .switch:only-child) { width: auto; }  /* a lone switch needs no more room */
+input[type=range] { width: 100%; accent-color: var(--accent); }
+.val { font-variant-numeric: tabular-nums; color: var(--muted); font-size: 13px; min-width: 34px; text-align: right; }
+.switch { position: relative; width: 44px; height: 26px; flex: none; }
+.switch input { opacity: 0; width: 0; height: 0; }
+.switch span { position: absolute; inset: 0; background: var(--line); border-radius: 999px; transition: .15s; cursor: pointer; }
+.switch span::after { content: ""; position: absolute; left: 3px; top: 3px; width: 20px; height: 20px; background: #fff;
+  border-radius: 50%; transition: .15s; box-shadow: 0 1px 2px rgba(0,0,0,.3); }
+.switch input:checked + span { background: var(--accent); }
+.switch input:checked + span::after { transform: translateX(18px); }
+.empty { color: var(--muted); font-size: 14px; padding: 6px 0 12px; }
+.actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+.savebar { position: fixed; left: 0; right: 0; bottom: 0; padding: 12px 16px calc(12px + env(safe-area-inset-bottom));
+  background: var(--card); border-top: 1px solid var(--line); display: flex; justify-content: center;
+  transform: translateY(110%); transition: transform .2s; }
+.savebar.show { transform: none; }
+.savebar .inner { max-width: 640px; width: 100%; display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.toast { position: fixed; left: 50%; top: 16px; transform: translate(-50%, -150%); background: var(--text); color: var(--bg);
+  padding: 10px 16px; border-radius: 10px; font-weight: 600; transition: transform .2s; z-index: 10; max-width: calc(100% - 32px); }
+.toast.show { transform: translate(-50%, 0); }
+progress { width: 100%; accent-color: var(--accent); }
+.bright-row { display: flex; align-items: center; gap: 14px; }
+.bright-row input { flex: 1; height: 32px; }
+.sun { width: 18px; height: 18px; border-radius: 50%; background: var(--accent); flex: none; }
+.sun.sm { width: 9px; height: 9px; background: var(--muted); }
+.hidden { display: none !important; }
+h3 { font-size: 14px; margin: 0 0 6px; }
+.group { font-size: 13px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); margin: 22px 4px 2px; }
+.group-hint { margin: 0 4px 10px; }
+.subgroup { border-top: 1px solid var(--line); margin-top: 14px; padding-top: 14px; }
+.sub-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 4px; }
+.sub-head h3 { margin: 0; }
+/* screens: collapsible, draggable cards */
+#screens { position: relative; }
+.screen { padding: 0; overflow: hidden; touch-action: pan-y; }
+.screen-head { display: flex; align-items: center; gap: 4px; padding: 8px 14px 8px 4px; }
+.screen-body { padding: 0 16px 16px; }
+.expander { flex: 1; min-width: 0; display: flex; align-items: center; gap: 10px; background: transparent; color: var(--text);
+  text-align: left; padding: 6px 4px; border-radius: 8px; }
+.screen-title { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.screen-title .sub { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.chev { width: 9px; height: 9px; border-right: 2px solid var(--muted); border-bottom: 2px solid var(--muted);
+  transform: rotate(45deg); margin: 0 6px 4px; transition: transform .15s; flex: none; }
+.expander[aria-expanded=true] .chev { transform: rotate(-135deg); margin-bottom: -2px; }
+.grip { width: 36px; height: 44px; flex: none; background: transparent; cursor: grab; touch-action: none;
+  display: grid; place-items: center; border-radius: 8px; color: var(--muted); }
+.grip::before, .grip-inline { content: ""; display: inline-block; width: 10px; height: 16px; vertical-align: -3px;
+  background: radial-gradient(circle, currentColor 1.4px, transparent 1.6px) 0 0 / 5px 5.33px; opacity: .7; }
+.grip-inline { color: var(--muted); }
+.grip:hover, .grip:focus-visible { background: var(--chip); }
+.screen.dragging { z-index: 5; box-shadow: 0 10px 28px rgba(0,0,0,.22); cursor: grabbing; transition: none; }
+.screen.dragging .grip { cursor: grabbing; }
+.screen.settling { transition: transform .15s ease-out; }
+.screen.off .screen-title h2 { color: var(--muted); }
+body.drag-active { user-select: none; -webkit-user-select: none; }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <div class="logo" id="logo"></div>
+    <div>
+      <h1>LED Ticker</h1>
+      <div class="sub" id="status">Connecting…</div>
+    </div>
+  </header>
+
+  <h2 class="group">Screens</h2>
+  <p class="hint group-hint">Drag <span class="grip-inline" aria-hidden="true"></span> to change the order they appear on the ticker. Tap a screen to open its settings.</p>
+
+  <div id="screens">
+    <section class="screen" data-key="clock">
+      <div class="screen-head">
+        <button class="grip" type="button" aria-label="Drag to reorder Clock"></button>
+        <button class="expander" type="button" aria-expanded="false">
+          <span class="screen-title"><h2>Clock</h2><span class="sub" id="clockSummary"></span></span>
+          <i class="chev" aria-hidden="true"></i>
+        </button>
+        <label class="switch" title="Show the clock"><input type="checkbox" id="clockEnabled"><span></span></label>
+      </div>
+      <div class="screen-body" hidden>
+        <p class="hint" style="margin-top:0">The time (12-hour) and date, once per rotation. It updates while it's on screen. Uses the time zone under Settings.</p>
+      </div>
+    </section>
+
+    <section class="screen" data-key="stocks">
+      <div class="screen-head">
+        <button class="grip" type="button" aria-label="Drag to reorder Stocks"></button>
+        <button class="expander" type="button" aria-expanded="false">
+          <span class="screen-title"><h2>Stocks &amp; indices</h2><span class="sub" id="stocksSummary"></span></span>
+          <i class="chev" aria-hidden="true"></i>
+        </button>
+        <label class="switch" title="Show stocks"><input type="checkbox" id="stocksEnabled"><span></span></label>
+      </div>
+      <div class="screen-body" hidden>
+        <ul class="list" id="stockList"></ul>
+        <form class="add" id="stockForm">
+          <input type="text" id="stockInput" placeholder="Add a symbol, e.g. NVDA" autocapitalize="characters" autocomplete="off" spellcheck="false">
+          <button class="btn primary" type="submit">Add</button>
+        </form>
+        <div class="chips" id="quickStocks"></div>
+        <p class="hint">Any Yahoo Finance symbol works: stocks (AAPL), ETFs (SPY), indices (^GSPC), crypto (BTC-USD). The label is what shows on the panel (up to about 6 characters).</p>
+        <div class="field" style="margin-top:8px"><label for="sparkline">Sparkline
+          <div class="hint">A small chart of the trading session in the top-right corner: green or red with a soft fill while the market is open, blue (the last session) while it's closed. Off shows the moon while closed instead.</div></label>
+          <div class="ctl"><label class="switch"><input type="checkbox" id="sparkline"><span></span></label></div></div>
+        <div class="field" style="margin-top:8px"><label for="finnhubKey">Finnhub API key <span class="badge">optional</span>
+          <div class="hint">Backup stock source if Yahoo stops working.</div></label>
+          <div class="ctl"><input type="password" id="finnhubKey" autocomplete="off"></div></div>
+      </div>
+    </section>
+
+    <section class="screen" data-key="markets">
+      <div class="screen-head">
+        <button class="grip" type="button" aria-label="Drag to reorder World markets"></button>
+        <button class="expander" type="button" aria-expanded="false">
+          <span class="screen-title"><h2>World markets</h2><span class="sub" id="marketsSummary"></span></span>
+          <i class="chev" aria-hidden="true"></i>
+        </button>
+        <label class="switch" title="Show world markets"><input type="checkbox" id="marketsEnabled"><span></span></label>
+      </div>
+      <div class="screen-body" hidden>
+        <p class="hint" style="margin-top:0">One screen showing whether Tokyo (JPX), Hong Kong (HKEX), Shanghai (SSE), Frankfurt (XETRA), London (LSE) and New York (NYSE) are open: green dot open, red dot closed. Uses each exchange's hours and holidays (checked with Yahoo Finance every 15 minutes).</p>
+        <div class="field" id="marketsFields"><label for="marketsWhenUsClosed">Only while US markets are closed
+          <div class="hint">Hides this screen during NYSE trading hours (9:30 AM to 4 PM Eastern, weekdays), so it only appears overnight and on weekends.</div></label>
+          <div class="ctl"><label class="switch"><input type="checkbox" id="marketsWhenUsClosed"><span></span></label></div></div>
+      </div>
+    </section>
+
+    <section class="screen" data-key="games">
+      <div class="screen-head">
+        <button class="grip" type="button" aria-label="Drag to reorder Games"></button>
+        <button class="expander" type="button" aria-expanded="false">
+          <span class="screen-title"><h2>Games</h2><span class="sub" id="gamesSummary"></span></span>
+          <i class="chev" aria-hidden="true"></i>
+        </button>
+        <label class="switch" title="Show games"><input type="checkbox" id="sportsEnabled"><span></span></label>
+      </div>
+      <div class="screen-body" hidden>
+        <ul class="list" id="teamList"></ul>
+        <div class="seg" id="leagueSeg"></div>
+        <input type="text" id="teamSearch" placeholder="Search teams…" autocomplete="off">
+        <div class="results" id="teamResults"></div>
+        <p class="hint">A team's next game appears once it's within 7 days.</p>
+        <div class="field" style="margin-top:8px"><label for="celebrate">Celebrate scores
+          <div class="hint">Jumps to the game and flashes the score when your team scores.</div></label>
+          <div class="ctl"><label class="switch"><input type="checkbox" id="celebrate"><span></span></label></div></div>
+        <div class="field"><label for="focusLive">Only show live games while one is on
+          <div class="hint">The other screens pause until the game ends.</div></label>
+          <div class="ctl"><label class="switch"><input type="checkbox" id="focusLive"><span></span></label></div></div>
+
+        <!-- TEMPORARY: score effect tester. Delete this block and the "test panel" script block below. -->
+        <div class="subgroup">
+          <h3>Test score effect <span class="badge">temporary</span></h3>
+          <div class="field"><label for="testGame">Game</label><div class="ctl"><select id="testGame"></select></div></div>
+          <div class="field"><label for="testSide">Team that scores</label><div class="ctl"><select id="testSide"></select></div></div>
+          <div class="field"><label for="testLevel">Effect</label><div class="ctl"><select id="testLevel">
+            <option value="big">Touchdown (fast border)</option>
+            <option value="normal">Score or run</option>
+            <option value="subtle">Basketball</option>
+          </select></div></div>
+          <div class="actions"><button class="btn primary" id="testBtn" type="button">Play on ticker</button></div>
+          <p class="hint">The ticker jumps to the game and plays the effect. The score itself doesn't change.</p>
+        </div>
+      </div>
+    </section>
+  </div>
+
+  <h2 class="group">Settings</h2>
+  <p class="hint group-hint">These apply to every screen.</p>
+
+  <section>
+    <h3>Brightness <span class="val" id="brightnessVal" style="float:right"></span></h3>
+    <div class="bright-row">
+      <i class="sun sm" aria-hidden="true"></i>
+      <input type="range" id="brightness" min="5" max="255" aria-label="Brightness">
+      <i class="sun" aria-hidden="true"></i>
+    </div>
+    <p class="hint hidden" id="nightNote">Night mode is on right now, so the panel is at its night brightness. This slider sets the daytime level.</p>
+
+    <div class="subgroup">
+      <div class="sub-head"><h3>Night mode</h3><label class="switch"><input type="checkbox" id="nightEnabled"><span></span></label></div>
+      <div id="nightFields">
+        <div class="field"><label for="nightStart">From</label><div class="ctl"><select id="nightStart"></select></div></div>
+        <div class="field"><label for="nightEnd">Until</label><div class="ctl"><select id="nightEnd"></select></div></div>
+        <div class="field"><label for="nightBrightness">Night brightness</label>
+          <div class="ctl"><input type="range" id="nightBrightness" min="0" max="255"><span class="val" id="nightBrightnessVal"></span></div></div>
+      </div>
+    </div>
+
+    <div class="subgroup">
+      <h3>Rotation</h3>
+      <div class="field"><label for="rotateSeconds">Pause on each screen
+        <div class="hint">Seconds each screen stays still.</div></label>
+        <div class="ctl"><input type="number" id="rotateSeconds" min="2" max="120" style="width:90px"></div></div>
+      <div class="field"><label for="scrollEnabled">Scroll between screens
+        <div class="hint">Off switches instantly instead.</div></label>
+        <div class="ctl"><label class="switch"><input type="checkbox" id="scrollEnabled"><span></span></label></div></div>
+      <div class="field" id="speedField"><label for="scrollSpeed">Scroll speed
+        <div class="hint">How long each move takes.</div></label>
+        <div class="ctl"><input type="range" id="scrollSpeed" min="15" max="120"><span class="val" id="scrollSpeedVal"></span></div></div>
+      <div class="field"><label for="boldText">Bold text
+        <div class="hint">Thicker letters, easier to read from across a room.</div></label>
+        <div class="ctl"><select id="boldText">
+          <option value="0">Off</option>
+          <option value="1">Scores &amp; prices</option>
+          <option value="2">All text</option>
+        </select></div></div>
+    </div>
+
+    <div class="subgroup">
+      <h3>Device</h3>
+      <div class="field"><label for="tz">Time zone</label><div class="ctl"><select id="tz"></select></div></div>
+      <div class="field"><label for="hostname">Device name
+        <div class="hint">Settings page address: http://<b id="hostPreview">ticker</b>.local</div></label>
+        <div class="ctl"><input type="text" id="hostname" autocapitalize="none" spellcheck="false"></div></div>
+      <div class="actions">
+        <button class="btn" id="restartBtn" type="button">Restart</button>
+        <button class="btn danger" id="wifiBtn" type="button">Change WiFi network</button>
+      </div>
+    </div>
+
+    <div class="subgroup">
+      <div class="sub-head"><h3>Firmware</h3><span class="sub" id="version"></span></div>
+      <p class="hint" style="margin-top:0">Upload a <code>firmware.bin</code> to update over WiFi. The ticker restarts when it's done.</p>
+      <div class="add" style="margin-top:10px">
+        <input type="file" id="fwFile" accept=".bin" style="flex:1;min-width:0">
+        <button class="btn" id="fwBtn" type="button">Update</button>
+      </div>
+      <progress id="fwProgress" class="hidden" max="100" value="0" style="margin-top:10px"></progress>
+    </div>
+  </section>
+</main>
+
+<div class="savebar" id="savebar"><div class="inner">
+  <span>Unsaved changes</span>
+  <div style="display:flex;gap:8px">
+    <button class="btn" id="discardBtn" type="button">Discard</button>
+    <button class="btn primary" id="saveBtn" type="button">Save to ticker</button>
+  </div>
+</div></div>
+<div class="toast" id="toast"></div>
+
+<script>
+const $ = (id) => document.getElementById(id);
+const LEAGUES = [
+  { key: 'nfl', label: 'NFL', path: 'football/nfl' },
+  { key: 'college-football', label: 'NCAAF', path: 'football/college-football' },
+  { key: 'mlb', label: 'MLB', path: 'baseball/mlb' },
+  { key: 'nba', label: 'NBA', path: 'basketball/nba' },
+];
+const QUICK = [
+  { symbol: '^GSPC', label: 'S&P500', name: 'S&P 500' },
+  { symbol: '^DJI', label: 'DOW', name: 'Dow' },
+  { symbol: '^IXIC', label: 'NASDAQ', name: 'Nasdaq' },
+  { symbol: '^RUT', label: 'R2000', name: 'Russell 2000' },
+  { symbol: 'BTC-USD', label: 'BTC', name: 'Bitcoin' },
+];
+const ZONES = [
+  ['EST5EDT,M3.2.0,M11.1.0', 'US Eastern'], ['CST6CDT,M3.2.0,M11.1.0', 'US Central'],
+  ['MST7MDT,M3.2.0,M11.1.0', 'US Mountain'], ['MST7', 'Arizona'], ['PST8PDT,M3.2.0,M11.1.0', 'US Pacific'],
+  ['AKST9AKDT,M3.2.0,M11.1.0', 'Alaska'], ['HST10', 'Hawaii'], ['GMT0BST,M3.5.0/1,M10.5.0', 'UK'],
+  ['CET-1CEST,M3.5.0,M10.5.0/3', 'Central Europe'],
+];
+
+let saved = null;     // config as last loaded/saved
+let cfg = null;       // working copy being edited
+let status = null;    // /api/status
+let league = 'nfl';
+const teamCache = {}; // league -> [{id, abbr, name, color}]
+
+// ---------- helpers ----------
+function toast(msg) {
+  const t = $('toast'); t.textContent = msg; t.classList.add('show');
+  clearTimeout(toast.t); toast.t = setTimeout(() => t.classList.remove('show'), 2400);
+}
+async function api(path, body) {
+  const r = await fetch(path, body === undefined ? {} :
+    { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+  if (!r.ok) throw new Error(path + ' ' + r.status);
+  return r.json();
+}
+function el(tag, attrs = {}, ...kids) {
+  const e = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs)) {
+    if (k.startsWith('on')) e.addEventListener(k.slice(2), v);
+    else if (k === 'class') e.className = v;
+    else e.setAttribute(k, v);
+  }
+  for (const k of kids) if (k != null) e.append(k);
+  return e;
+}
+function dirty() {
+  const d = JSON.stringify(cfg) !== JSON.stringify(saved) || $('finnhubKey').value !== '';
+  $('savebar').classList.toggle('show', d);
+  renderSummaries();
+}
+function move(arr, i, d) { const j = i + d; [arr[i], arr[j]] = [arr[j], arr[i]]; }
+function iconBtns(arr, i, rerender) {
+  return el('div', { class: 'icon-btns' },
+    el('button', { class: 'icon', title: 'Move up', type: 'button', ...(i === 0 ? { disabled: '' } : {}),
+      onclick: () => { move(arr, i, -1); rerender(); dirty(); } }, '↑'),
+    el('button', { class: 'icon', title: 'Move down', type: 'button', ...(i === arr.length - 1 ? { disabled: '' } : {}),
+      onclick: () => { move(arr, i, 1); rerender(); dirty(); } }, '↓'),
+    el('button', { class: 'icon', title: 'Remove', type: 'button',
+      onclick: () => { arr.splice(i, 1); rerender(); dirty(); } }, '✕'));
+}
+function fmtPrice(p) { return p.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 }); }
+
+// ---------- screens: summaries, expand / collapse, drag to reorder ----------
+const SCREEN_KEYS = ['clock', 'stocks', 'markets', 'games'];  // default order
+const ENABLED = { clock: 'clockEnabled', stocks: 'stocksEnabled', markets: 'marketsEnabled', games: 'sportsEnabled' };
+const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
+
+function renderSummaries() {
+  if (!cfg) return;
+  const zone = ZONES.find(([v]) => v === cfg.tz)?.[1] || cfg.tz;
+  $('clockSummary').textContent = `12-hour · ${zone}`;
+  $('stocksSummary').textContent = (cfg.stocks.length ? plural(cfg.stocks.length, 'symbol', 'symbols') : 'No symbols yet') +
+    (cfg.sparkline ? ' · sparklines' : '');
+  $('marketsSummary').textContent = cfg.marketsWhenUsClosed ? 'Only while US markets are closed' : 'All day';
+  const live = (status?.games || []).filter(g => g.state === 'in').length;
+  $('gamesSummary').textContent = (cfg.teams.length ? plural(cfg.teams.length, 'team', 'teams') : 'No teams yet') +
+    (live ? ` · ${live} live now` : '');
+  for (const sec of document.querySelectorAll('.screen'))
+    sec.classList.toggle('off', !cfg[ENABLED[sec.dataset.key]]);
+}
+
+function screenOrder() {
+  const order = (cfg.screenOrder || []).filter(k => SCREEN_KEYS.includes(k));
+  return [...new Set([...order, ...SCREEN_KEYS])];
+}
+function applyOrder() {
+  const box = $('screens');
+  for (const k of screenOrder()) box.append(box.querySelector(`.screen[data-key="${k}"]`));
+}
+function readOrder() {
+  cfg.screenOrder = [...$('screens').querySelectorAll('.screen')].map(s => s.dataset.key);
+  dirty();
+}
+
+// Open / closed is remembered on this phone or computer.
+for (const sec of document.querySelectorAll('.screen')) {
+  const btn = sec.querySelector('.expander'), body = sec.querySelector('.screen-body');
+  const set = (open) => {
+    btn.setAttribute('aria-expanded', open); body.hidden = !open;
+    try { localStorage.setItem('open:' + sec.dataset.key, open ? '1' : ''); } catch {}
+  };
+  let open = false;
+  try { open = localStorage.getItem('open:' + sec.dataset.key) === '1'; } catch {}
+  btn.setAttribute('aria-expanded', open); body.hidden = !open;
+  btn.addEventListener('click', () => set(body.hidden));
+}
+
+// Drag the grip (mouse or finger) to move a screen; arrow keys on a focused grip work too.
+// The card follows the pointer, and the others make room as it passes their middle.
+for (const sec of document.querySelectorAll('.screen')) {
+  const grip = sec.querySelector('.grip');
+  let startY = 0, pointer = null;
+  const gap = () => parseFloat(getComputedStyle(sec).marginBottom) || 0;
+
+  grip.addEventListener('pointerdown', (e) => {
+    if (e.button !== 0 || !cfg) return;
+    e.preventDefault();
+    pointer = e.pointerId; startY = e.clientY;
+    grip.setPointerCapture(pointer);
+    sec.classList.remove('settling'); sec.classList.add('dragging');
+    document.body.classList.add('drag-active');
+  });
+  grip.addEventListener('pointermove', (e) => {
+    if (e.pointerId !== pointer) return;
+    // Swap with a neighbour once the dragged card's middle passes that neighbour's middle
+    // (repeatedly, for a fast drag past several cards). The neighbour is the one moved in
+    // the page: moving the dragged card itself would make some browsers drop the pointer
+    // (and the drag) on touch screens.
+    for (;;) {
+      const dy = e.clientY - startY;
+      const prev = sec.previousElementSibling, next = sec.nextElementSibling;
+      if (next && dy > (next.offsetHeight + gap()) / 2) {
+        sec.before(next); startY += next.offsetHeight + gap();
+      } else if (prev && -dy > (prev.offsetHeight + gap()) / 2) {
+        sec.after(prev); startY -= prev.offsetHeight + gap();
+      } else break;
+    }
+    sec.style.transform = `translateY(${e.clientY - startY}px)`;
+  });
+  const end = (e) => {
+    if (e.pointerId !== pointer) return;
+    pointer = null;
+    sec.classList.remove('dragging'); sec.classList.add('settling');
+    sec.style.transform = '';
+    document.body.classList.remove('drag-active');
+    readOrder();
+  };
+  grip.addEventListener('pointerup', end);
+  grip.addEventListener('pointercancel', end);
+  grip.addEventListener('keydown', (e) => {
+    if (!cfg) return;
+    if (e.key === 'ArrowUp' && sec.previousElementSibling) sec.previousElementSibling.before(sec);
+    else if (e.key === 'ArrowDown' && sec.nextElementSibling) sec.nextElementSibling.after(sec);
+    else return;
+    e.preventDefault(); grip.focus(); readOrder();
+  });
+}
+
+// ---------- stocks ----------
+function renderStocks() {
+  const list = $('stockList'); list.replaceChildren();
+  if (!cfg.stocks.length) list.append(el('li', { class: 'empty' }, 'No symbols yet.'));
+  cfg.stocks.forEach((s, i) => {
+    const live = status?.stocks?.find(q => q.symbol === s.symbol);
+    let meta = 'Waiting for data…';
+    let cls = 'meta';
+    if (live?.ok) {
+      const pct = live.changePct;
+      meta = `${fmtPrice(live.price)}  ${pct >= 0 ? '▲' : '▼'} ${Math.abs(pct).toFixed(2)}%${live.open ? '' : ' · closed'}`;
+      cls += pct >= 0 ? ' up' : ' down';
+    }
+    const label = el('input', { type: 'text', class: 'label-input', placeholder: 'Label', maxlength: '10', value: s.label || '' });
+    label.addEventListener('input', () => { s.label = label.value.toUpperCase(); dirty(); });
+    list.append(el('li', { class: 'row' },
+      el('div', { class: 'main' }, el('div', { class: 'title sym' }, s.symbol), el('div', { class: cls }, meta)),
+      label, iconBtns(cfg.stocks, i, renderStocks)));
+  });
+  const quick = $('quickStocks'); quick.replaceChildren();
+  QUICK.filter(q => !cfg.stocks.some(s => s.symbol === q.symbol)).forEach(q =>
+    quick.append(el('button', { class: 'chip', type: 'button',
+      onclick: () => { cfg.stocks.push({ symbol: q.symbol, label: q.label }); renderStocks(); dirty(); } }, '+ ' + q.name)));
+}
+$('stockForm').addEventListener('submit', (e) => {
+  e.preventDefault();
+  const sym = $('stockInput').value.trim().toUpperCase();
+  if (!sym) return;
+  if (cfg.stocks.some(s => s.symbol === sym)) { toast(sym + ' is already on the list'); return; }
+  cfg.stocks.push({ symbol: sym, label: '' });
+  $('stockInput').value = '';
+  renderStocks(); dirty();
+});
+
+// ---------- teams ----------
+function gameFor(t) {
+  return status?.games?.find(g => g.league === t.league && (g.away === t.abbr || g.home === t.abbr));
+}
+function renderTeams() {
+  const list = $('teamList'); list.replaceChildren();
+  if (!cfg.teams.length) list.append(el('li', { class: 'empty' }, 'No teams yet — pick a league and search below.'));
+  cfg.teams.forEach((t, i) => {
+    const g = gameFor(t);
+    let meta = 'No game in the next 7 days';
+    let cls = 'meta';
+    if (g) {
+      const score = g.state === 'pre' ? '' : ` ${g.awayScore}–${g.homeScore}`;
+      meta = `${g.away} @ ${g.home}${score} · ${g.detail}`;
+      if (g.state === 'in') cls += ' live';
+    } else if (!status) meta = '';
+    const lg = LEAGUES.find(l => l.key === t.league);
+    list.append(el('li', { class: 'row' },
+      el('span', { class: 'swatch', style: `background:#${t.color || '888'}` }),
+      el('div', { class: 'main' },
+        el('div', { class: 'title' }, t.name || t.abbr, ' ', el('span', { class: 'badge' }, lg ? lg.label : t.league)),
+        el('div', { class: cls }, meta)),
+      iconBtns(cfg.teams, i, renderTeams)));
+  });
+}
+function renderLeagues() {
+  const seg = $('leagueSeg'); seg.replaceChildren();
+  LEAGUES.forEach(l => seg.append(el('button', { type: 'button', class: l.key === league ? 'on' : '',
+    onclick: () => { league = l.key; renderLeagues(); searchTeams(); } }, l.label)));
+}
+// Team lists come through the ticker (ESPN blocks direct browser requests for them).
+// They rarely change, so each list is also remembered on this phone/computer for a week:
+// college football is ~1.8MB and takes several seconds to come through.
+const TEAM_TTL = 7 * 24 * 3600 * 1000;
+const teamLoads = {};
+function loadTeams(key) {
+  if (teamCache[key]) return Promise.resolve(teamCache[key]);
+  try {
+    const stored = JSON.parse(localStorage.getItem('teams:' + key));
+    if (stored && Date.now() - stored.at < TEAM_TTL) return Promise.resolve(teamCache[key] = stored.teams);
+  } catch {}
+  return teamLoads[key] ??= (async () => {
+    try {
+      const r = await fetch(`/api/teams?league=${key}`);
+      if (!r.ok) throw new Error('teams ' + r.status);
+      const d = await r.json();
+      const teams = d.sports[0].leagues[0].teams.map(({ team }) => ({
+        id: team.id, abbr: team.abbreviation, name: team.displayName, color: team.color || '',
+      })).sort((a, b) => a.name.localeCompare(b.name));
+      try { localStorage.setItem('teams:' + key, JSON.stringify({ at: Date.now(), teams })); } catch {}
+      return teamCache[key] = teams;
+    } finally { delete teamLoads[key]; }
+  })();
+}
+async function searchTeams() {
+  const q = $('teamSearch').value.trim().toLowerCase();
+  const box = $('teamResults');
+  if (!q) { box.replaceChildren(); return; }
+  if (!teamCache[league]) box.replaceChildren(el('div', { class: 'result meta' },
+    league === 'college-football' ? 'Loading all college teams. This takes about 20 seconds the first time…' : 'Loading teams…'));
+  let teams;
+  try { teams = await loadTeams(league); }
+  catch {
+    if ($('teamSearch').value.trim().toLowerCase() === q)
+      box.replaceChildren(el('div', { class: 'result' }, 'Couldn\'t load the team list. Try again in a moment.'));
+    return;
+  }
+  if ($('teamSearch').value.trim().toLowerCase() !== q) return; // a newer search is running
+  const hits = teams.filter(t => t.name.toLowerCase().includes(q) || t.abbr.toLowerCase() === q).slice(0, 8);
+  box.replaceChildren(...hits.map(t => {
+    const added = cfg.teams.some(x => x.league === league && x.id === t.id);
+    return el('button', { class: 'result', type: 'button', onclick: () => {
+      if (added) return;
+      cfg.teams.push({ league, id: t.id, abbr: t.abbr, name: t.name, color: t.color });
+      $('teamSearch').value = ''; box.replaceChildren(); renderTeams(); dirty();
+    } }, el('span', { class: 'swatch', style: `background:#${t.color || '888'}` }),
+      el('span', { style: 'flex:1' }, t.name), el('span', { class: 'meta' }, added ? 'Added' : t.abbr));
+  }));
+  if (!hits.length) box.replaceChildren(el('div', { class: 'result' }, 'No matches'));
+}
+$('teamSearch').addEventListener('input', searchTeams);
+
+// ---------- display / night / device ----------
+function bindToggle(id) {
+  $(id).addEventListener('change', () => { cfg[id] = $(id).checked; if (id === 'nightEnabled') syncNight(); if (id === 'marketsEnabled') syncMarkets(); dirty(); });
+}
+function bindNumber(id, labelId) {
+  $(id).addEventListener('input', () => {
+    cfg[id] = Number($(id).value);
+    if (labelId) $(labelId).textContent = pctLabel(cfg[id]);
+    dirty();
+  });
+}
+function pctLabel(v) { return v === 0 ? 'Off' : Math.round(v / 2.55) + '%'; }
+function syncNight() { $('nightFields').style.opacity = cfg.nightEnabled ? 1 : .45; }
+function syncMarkets() { $('marketsFields').style.opacity = cfg.marketsEnabled ? 1 : .45; }
+function syncScroll() { $('speedField').style.opacity = cfg.scrollEnabled ? 1 : .45; }
+// A move covers the panel width plus the gap between slides (64 + 4 pixels).
+function scrollLabel(speed) { return (68 / speed).toFixed(1) + ' s'; }
+['stocksEnabled', 'sparkline', 'sportsEnabled', 'clockEnabled', 'marketsEnabled', 'marketsWhenUsClosed', 'focusLive', 'nightEnabled', 'scrollEnabled', 'celebrate'].forEach(bindToggle);
+$('scrollEnabled').addEventListener('change', syncScroll);
+bindNumber('rotateSeconds');
+$('scrollSpeed').addEventListener('input', () => {
+  cfg.scrollSpeed = Number($('scrollSpeed').value);
+  $('scrollSpeedVal').textContent = scrollLabel(cfg.scrollSpeed);
+  dirty();
+});
+bindNumber('nightBrightness', 'nightBrightnessVal');
+['nightStart', 'nightEnd', 'boldText'].forEach(id => $(id).addEventListener('change', () => { cfg[id] = Number($(id).value); dirty(); }));
+$('tz').addEventListener('change', () => { cfg.tz = $('tz').value; dirty(); });
+$('hostname').addEventListener('input', () => {
+  cfg.hostname = $('hostname').value.toLowerCase().replace(/[^a-z0-9-]/g, '');
+  $('hostPreview').textContent = cfg.hostname || 'ticker'; dirty();
+});
+$('finnhubKey').addEventListener('input', dirty);
+
+// Brightness applies directly, without the Save button: the panel follows the slider
+// while dragging, and the value is saved on the ticker when you let go.
+let previewTimer;
+$('brightness').addEventListener('input', () => {
+  const v = Number($('brightness').value);
+  $('brightnessVal').textContent = pctLabel(v);
+  clearTimeout(previewTimer);
+  previewTimer = setTimeout(() => api('/api/brightness', { value: v }).catch(() => {}), 60);
+});
+$('brightness').addEventListener('change', async () => {
+  const v = Number($('brightness').value);
+  clearTimeout(previewTimer);
+  try {
+    await api('/api/brightness', { value: v, save: true });
+    cfg.brightness = v;
+    saved.brightness = v;  // already saved, so it doesn't count as an unsaved change
+    dirty();
+  } catch {
+    toast('Couldn\'t reach the ticker');
+    $('brightness').value = saved.brightness;
+    $('brightnessVal').textContent = pctLabel(saved.brightness);
+  }
+});
+
+for (let h = 0; h < 24; h++) {
+  const label = new Date(2000, 0, 1, h).toLocaleTimeString([], { hour: 'numeric' });
+  $('nightStart').append(new Option(label, h));
+  $('nightEnd').append(new Option(label, h));
+}
+ZONES.forEach(([v, l]) => $('tz').append(new Option(l, v)));
+
+function fillForm() {
+  ['stocksEnabled', 'sparkline', 'sportsEnabled', 'clockEnabled', 'marketsEnabled', 'marketsWhenUsClosed', 'focusLive', 'nightEnabled', 'scrollEnabled', 'celebrate'].forEach(id => $(id).checked = !!cfg[id]);
+  ['brightness', 'rotateSeconds', 'scrollSpeed', 'nightBrightness', 'nightStart', 'nightEnd', 'boldText'].forEach(id => $(id).value = cfg[id]);
+  $('scrollSpeedVal').textContent = scrollLabel(cfg.scrollSpeed);
+  $('brightnessVal').textContent = pctLabel(cfg.brightness);
+  $('nightBrightnessVal').textContent = pctLabel(cfg.nightBrightness);
+  if (![...$('tz').options].some(o => o.value === cfg.tz)) $('tz').append(new Option(cfg.tz, cfg.tz));
+  $('tz').value = cfg.tz;
+  $('hostname').value = cfg.hostname;
+  $('hostPreview').textContent = cfg.hostname;
+  $('finnhubKey').value = '';
+  $('finnhubKey').placeholder = cfg.hasFinnhubKey ? 'Saved — type to replace' : 'Not set';
+  applyOrder();
+  syncNight(); syncScroll(); syncMarkets(); renderStocks(); renderTeams(); dirty();
+}
+
+// ---------- save / actions ----------
+$('saveBtn').addEventListener('click', async () => {
+  const body = { ...cfg };
+  delete body.hasFinnhubKey;
+  if ($('finnhubKey').value) body.finnhubKey = $('finnhubKey').value.trim();
+  const hostChanged = cfg.hostname !== saved.hostname;
+  try {
+    const res = await api('/api/config', body);
+    saved = structuredClone(res);
+    // team colors are only used on this page; keep them across saves
+    saved.teams.forEach(t => { const c = cfg.teams.find(x => x.id === t.id && x.league === t.league); if (c) t.color = c.color; });
+    cfg = structuredClone(saved);
+    fillForm();
+    toast(hostChanged ? 'Saved — restart the ticker to use the new name' : 'Saved to ticker');
+    setTimeout(refreshStatus, 4000);
+  } catch { toast('Couldn\'t save — is the ticker still on?'); }
+});
+$('discardBtn').addEventListener('click', () => { cfg = structuredClone(saved); fillForm(); });
+$('restartBtn').addEventListener('click', async () => {
+  if (!confirm('Restart the ticker?')) return;
+  await api('/api/restart', {}).catch(() => {});
+  toast('Restarting…');
+});
+$('wifiBtn').addEventListener('click', async () => {
+  if (!confirm('Forget this WiFi network? The ticker will restart and create a "Ticker-Setup" network you can join to pick a new one.')) return;
+  await api('/api/wifi-reset', {}).catch(() => {});
+  toast('Join the "Ticker-Setup" WiFi network to continue');
+});
+$('fwBtn').addEventListener('click', () => {
+  const f = $('fwFile').files[0];
+  if (!f) { toast('Choose a firmware.bin first'); return; }
+  const fd = new FormData(); fd.append('firmware', f, f.name);
+  const xhr = new XMLHttpRequest();
+  const bar = $('fwProgress'); bar.classList.remove('hidden'); bar.value = 0;
+  xhr.upload.onprogress = (e) => { if (e.lengthComputable) bar.value = (e.loaded / e.total) * 100; };
+  xhr.onload = () => {
+    if (xhr.status === 200) { toast('Updated — restarting…'); setTimeout(() => location.reload(), 12000); }
+    else toast('Update failed');
+  };
+  xhr.onerror = () => toast('Update failed');
+  xhr.open('POST', '/update'); xhr.send(fd);
+});
+
+// ---------- status ----------
+async function refreshStatus() {
+  try {
+    status = await api('/api/status');
+    const bars = status.rssi > -60 ? 'strong' : status.rssi > -72 ? 'good' : 'weak';
+    $('status').textContent = `${status.ip} · ${status.ssid} (${bars} signal)`;
+    $('version').textContent = 'v' + status.version;
+    $('nightNote').classList.toggle('hidden', !status.nightActive);
+    if (cfg) { renderStocks(); renderTeams(); renderSummaries(); }
+    renderTestGames();
+  } catch { $('status').textContent = 'Can\'t reach the ticker'; }
+}
+
+// ---------- test panel (TEMPORARY) ----------
+const DEFAULT_LEVEL = { nfl: 'big', 'college-football': 'big', mlb: 'normal', nba: 'subtle' };
+function renderTestGames() {
+  const sel = $('testGame');
+  const keep = sel.value;
+  const games = status?.games || [];
+  sel.replaceChildren(...games.map(g => new Option(
+    `${g.away} @ ${g.home} · ${g.state === 'in' ? 'live' : g.state === 'pre' ? 'upcoming' : 'final'}`, g.eventId)));
+  if (!games.length) sel.append(new Option('No games right now', ''));
+  if ([...sel.options].some(o => o.value === keep)) sel.value = keep;
+  else syncTestGame();
+  renderTestSides();
+}
+function renderTestSides() {
+  const g = status?.games?.find(x => x.eventId === $('testGame').value);
+  const keep = $('testSide').value;
+  const mine = abbr => g && cfg?.teams?.some(t => t.league === g.league && t.abbr === abbr);
+  // Same rule as the ticker: your team is green; if both teams are yours, home is green.
+  const both = g && mine(g.away) && mine(g.home);
+  const label = (abbr, side) => {
+    const green = both ? side === 'home' : mine(abbr);
+    return `${abbr} (${side}) · ${both ? 'both yours' : mine(abbr) ? 'your team' : 'opponent'}, ${green ? 'green' : 'red'}`;
+  };
+  $('testSide').replaceChildren(new Option(g ? label(g.away, 'away') : 'Away', 'away'), new Option(g ? label(g.home, 'home') : 'Home', 'home'));
+  if (keep) $('testSide').value = keep;
+}
+function syncTestGame() {  // pick the effect that sport would really get
+  const g = status?.games?.find(x => x.eventId === $('testGame').value);
+  if (g && DEFAULT_LEVEL[g.league]) $('testLevel').value = DEFAULT_LEVEL[g.league];
+}
+$('testGame').addEventListener('change', () => { syncTestGame(); renderTestSides(); });
+$('testBtn').addEventListener('click', async () => {
+  if (!$('testGame').value) { toast('No game to test with'); return; }
+  if (!cfg.celebrate) { toast('Turn on "Celebrate scores" (Games) and save first'); return; }
+  try {
+    await api('/api/test-celebration', {
+      eventId: $('testGame').value, home: $('testSide').value === 'home', level: $('testLevel').value,
+    });
+    toast('Playing on the ticker');
+  } catch { toast('Couldn\'t reach the ticker'); }
+});
+
+// decorative logo: a tiny LED grid
+(() => { const on = [1, 4, 6, 7, 9, 10, 13, 15, 16, 19, 20, 22, 25, 28, 31, 34];
+  for (let i = 0; i < 36; i++) $('logo').append(el('i', { class: on.includes(i) ? 'on' : '' })); })();
+
+(async () => {
+  try {
+    saved = await api('/api/config');
+    cfg = structuredClone(saved);
+    fillForm(); renderLeagues();
+    // fill in team colors for the list (the device doesn't store them)
+    for (const l of new Set(cfg.teams.map(t => t.league))) {
+      loadTeams(l).then(list => {
+        for (const c of [cfg, saved]) c.teams.forEach(t => {
+          const m = list.find(x => x.id === t.id); if (m && t.league === l) t.color = m.color;
+        });
+        renderTeams();
+      }).catch(() => {});
+    }
+  } catch { $('status').textContent = 'Can\'t reach the ticker'; }
+  refreshStatus();
+  setInterval(refreshStatus, 15000);
+})();
+</script>
+</body>
+</html>
