@@ -13,6 +13,8 @@
 #include "markets.h"
 #include "weather.h"
 #include "ota.h"
+#include "holidays.h"
+#include "screens.h"
 #include "web.h"
 #include "settings.h"
 #include "data.h"
@@ -135,6 +137,8 @@ static void handleStatus() {
   o["checkedAt"] = (long)ota.checkedAt;
   o["installing"] = ota.installing;
   o["progress"] = ota.progress;
+  doc["holiday"] = holidayName(clockHoliday());
+  doc["holidayPreview"] = holidayPreview != Holiday::None;
   if (w.ok) {
     JsonObject wx = doc["weather"].to<JsonObject>();
     wx["temp"] = w.temp;
@@ -301,6 +305,13 @@ void webBegin() {
   server.on("/api/teams", HTTP_GET, handleTeams);
   server.on("/api/update-check", HTTP_POST, [] {
     otaRequestCheck();
+    server.send(200, "application/json", "{\"ok\":true}");
+  });
+  // Shows a holiday's clock now, to see what it looks like ({"name":"christmas"}; "none" = off).
+  server.on("/api/holiday-preview", HTTP_POST, [] {
+    JsonDocument in;
+    deserializeJson(in, server.arg("plain"));
+    holidayPreview = holidayFromName(in["name"] | "none");
     server.send(200, "application/json", "{\"ok\":true}");
   });
   server.on("/api/restart", HTTP_POST, [] {

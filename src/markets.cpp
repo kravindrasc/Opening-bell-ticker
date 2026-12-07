@@ -11,7 +11,7 @@ static void unlockData() {}
 // ---------- dates ----------
 
 // Days since 1970-01-01 for a calendar date (Howard Hinnant's days_from_civil).
-static int64_t daysFromCivil(int y, int m, int d) {
+int64_t daysFromCivil(int y, int m, int d) {
   y -= m <= 2;
   int64_t era = (y >= 0 ? y : y - 399) / 400;
   int yoe = (int)(y - era * 400);
@@ -33,10 +33,10 @@ static void civilFromDays(int64_t z, int& y, int& m, int& d) {
   y = (int)(yoe + era * 400) + (m <= 2);
 }
 
-static int weekday(int64_t days) { return (int)(((days % 7) + 11) % 7); }  // 0 = Sunday
+int weekday(int64_t days) { return (int)(((days % 7) + 11) % 7); }  // 0 = Sunday
 
 // Days since 1970 of the nth `wd` weekday (1-based) of a month; n = -1 means the last one.
-static int64_t nthWeekday(int y, int m, int wd, int n) {
+int64_t nthWeekday(int y, int m, int wd, int n) {
   if (n < 0) {
     int64_t last = (m == 12 ? daysFromCivil(y + 1, 1, 1) : daysFromCivil(y, m + 1, 1)) - 1;
     return last - (weekday(last) - wd + 7) % 7;
@@ -54,7 +54,7 @@ static int yearOf(int64_t utc) {
 }
 
 // Easter Sunday (anonymous Gregorian algorithm), as days since 1970.
-static int64_t easter(int y) {
+int64_t easter(int y) {
   int a = y % 19, b = y / 100, c = y % 100, d = b / 4, e = b % 4;
   int f = (b + 8) / 25, g = (b - f + 1) / 3, h = (19 * a + b - d - g + 15) % 30;
   int i = c / 4, k = c % 4, l = (32 + 2 * e + 2 * i - h - k) % 7;

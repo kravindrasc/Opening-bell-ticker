@@ -30,6 +30,12 @@ bool marketOpenBySchedule(int index, time_t now);
 // True if the NYSE is closed all day on this date for a holiday.
 bool nyseHoliday(int year, int month, int day);
 
+// Calendar helpers (also used for the clock's holidays). Dates are days since 1970-01-01.
+int64_t daysFromCivil(int y, int m, int d);
+int weekday(int64_t days);                       // 0 = Sunday
+int64_t nthWeekday(int y, int m, int wd, int n);  // nth `wd` of a month; n = -1: the last
+int64_t easter(int y);                           // Easter Sunday
+
 // Fetches the Yahoo sessions (source 2). Network I/O: call from the data task only.
 // Returns how long to wait before the next refresh, in milliseconds.
 uint32_t refreshMarketSessions();

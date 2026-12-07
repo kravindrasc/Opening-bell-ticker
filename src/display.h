@@ -78,6 +78,8 @@ void triangleDown(int x, int y, uint16_t color);
 // ':' is drawn as two 2x2 dots and takes 4px. Returns the x just after the text.
 int bigTextWidth(const String& s);
 int bigText(int x, int y, const String& s, uint16_t color);
+// The same with a color per character (perChar[i] for s[i], ':' included).
+int bigText(int x, int y, const String& s, const uint16_t* perChar);
 void dot(int x, int y, uint16_t color);           // filled circle, 5x5, (x,y) top-left
 void moon(int x, int y, uint16_t color);          // crescent, 5 wide x 7 tall, (x,y) top-left
 

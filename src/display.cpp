@@ -269,21 +269,26 @@ int bigTextWidth(const String& s) {
   return w ? w - 2 : 0;
 }
 
-int bigText(int x, int y, const String& s, uint16_t c) {
+static int bigTextColors(int x, int y, const String& s, uint16_t c, const uint16_t* perChar) {
   recordRun(x, y, s, RF_Big);
   canvas->setFont(nullptr);
-  for (char ch : s) {
+  for (size_t i = 0; i < s.length(); i++) {
+    char ch = s[i];
+    uint16_t col = perChar ? perChar[i] : c;
     if (ch == ':') {
-      canvas->fillRect(x, y + 4, 2, 2, c);
-      canvas->fillRect(x, y + 10, 2, 2, c);
+      canvas->fillRect(x, y + 4, 2, 2, col);
+      canvas->fillRect(x, y + 10, 2, 2, col);
       x += 4;
     } else {
-      canvas->drawChar(x, y, ch, c, c, 2);
+      canvas->drawChar(x, y, ch, col, col, 2);
       x += 12;
     }
   }
   return x;
 }
+
+int bigText(int x, int y, const String& s, uint16_t c) { return bigTextColors(x, y, s, c, nullptr); }
+int bigText(int x, int y, const String& s, const uint16_t* perChar) { return bigTextColors(x, y, s, 0, perChar); }
 
 void dot(int x, int y, uint16_t c) {
   canvas->drawFastHLine(x + 1, y, 3, c);

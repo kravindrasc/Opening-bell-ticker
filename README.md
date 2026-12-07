@@ -134,7 +134,7 @@ The page has two parts: **Screens**, one expandable card per kind of screen, and
 
 **Screens.** Each card has an on/off switch and a one-line summary; tap it to open its settings. Drag a card by its grip (or focus the grip and use the arrow keys) to change the order the screens appear in on the ticker. The default order is Clock, Weather, Stocks, World markets, Games. The order is saved with the Save button.
 
-- **Clock:** the local time (12-hour, big digits) and the date, once per rotation. It updates while it's on screen when the minute changes.
+- **Clock:** the local time (12-hour, big digits) and the date, once per rotation. It updates while it's on screen when the minute changes. On holidays it dresses up (see *Holiday clocks* below); **Preview a holiday** shows any of them on the ticker right away.
 - **Stocks & indices:** add any Yahoo Finance symbol (`AAPL`, `SPY`, `^GSPC`, `BTC-USD`), set a short label for the panel, and reorder. Live prices show next to each symbol. The optional Finnhub API key (a backup stock source) is here too.
 - **Weather:** search for a city or ZIP code to set the location, and pick °F or °C. Until a location is set, there's no weather screen. Then:
   - **Now** (always shown): an icon for the current conditions, the temperature in big digits, and the condition in words underneath. A column on the right shows today's high (orange ▲) and low (blue ▼). After sunset it switches to tonight's low first, then tomorrow's high.
@@ -157,6 +157,7 @@ The page has two parts: **Screens**, one expandable card per kind of screen, and
 - **Rotation:** how long each screen pauses, whether screens scroll to the next one (marquee) or switch instantly, scroll speed, and bold text.
 - **Device:** time zone, device name (changes the `.local` address), restart, change WiFi network.
 - **Firmware:** automatic updates from GitHub (on by default), **Check now**, or upload a `firmware.bin` yourself. See *Updating gifted devices* below.
+- **Opening Bell on GitHub:** the project's description, latest release (and whether this ticker runs it), recent changes, and links to the repository, release notes and issues. Your browser reads these from GitHub's public API.
 
 ## What the screens look like
 
@@ -178,6 +179,23 @@ After it, the screen shows `FINAL` with the losing score dimmed.
 
 ![Rolling numbers](mockups/number-roll.gif)
 
+**Holiday clocks.** On eight holidays the clock screen gets decorations. For 2 seconds after the clock appears they animate, then they hold still:
+
+| Holiday | Look | Animation |
+|---|---|---|
+| New Year's Day | white time, confetti, "HAPPY NEW YEAR" in gold | fireworks burst, confetti falls, the words shimmer gold/orange |
+| St Patrick's Day | green time, shamrocks, green dotted edges | gold sparkles, shamrocks bob |
+| Easter | pastel digits, two painted eggs, pastel dots | the eggs hop, the dots cycle |
+| Mother's Day | pink dotted border, "MOTHER'S DAY" in pink | the border marches, hearts float up |
+| Father's Day | blue dotted border, "FATHER'S DAY" in blue | the border marches |
+| July 4 | red/white/blue digits and border, two flags | the border marches, the flags wave |
+| Thanksgiving | orange time, turkeys, autumn-leaf dots | leaves fall, the tail feathers flutter |
+| Christmas | red/green digits, trees, strings of lights | the lights chase and twinkle, the stars twinkle |
+
+Holidays that move are worked out each year from their rules: Easter with the Gregorian Easter calculation, Mother's Day on the 2nd Sunday of May, Father's Day on the 3rd Sunday of June, and Thanksgiving on the 4th Thursday of November. The designs are in `screens.cpp`; the dates are in `holidays.cpp`.
+
+![Holiday clocks](mockups/holiday-clock-panel.gif)
+
 ## How it works
 
 ```
@@ -190,6 +208,7 @@ src/
   markets_fetch.cpp  Yahoo market-time feed (each exchange's next session, so holidays show)
   ota.*           automatic updates: checks GitHub releases, downloads and installs
   weather.*       Open-Meteo current conditions + forecasts, weather icons and text
+  holidays.*      which holiday it is (fixed dates and rule-based ones), for the clock
   sports.cpp      ESPN scoreboard + "next game" lookups — all ESPN parsing lives here
   http_util.*     HTTPS GET that streams JSON through a filter (ESPN responses can be >1 MB)
   display.*       drawing helpers over the HUB75 driver (fonts, colors, double buffering)

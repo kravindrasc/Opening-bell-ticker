@@ -13,6 +13,7 @@
 #include "data.h"
 #include "display.h"
 #include "screens.h"
+#include "holidays.h"
 #include "web.h"
 #include "diag.h"
 #include "markets.h"
@@ -38,6 +39,9 @@ struct Card {
 enum class Phase { Boot, Hold, Scroll };
 static const int SLIDE_GAP = 4;  // blank columns between slides while scrolling
 static const uint32_t ROLL_MS = 400;  // how long a changed number takes to roll into place
+// The holiday clock's opening animation: seconds since the clock appeared, -1 once it's done
+// (drawn still). 0 while another card shows, so a clock scrolling in shows the first frame.
+static float clockAnimT = 0;
 
 static Phase phase = Phase::Boot;
 static uint32_t phaseStart = 0;
@@ -184,7 +188,7 @@ static void renderCard(const Card& c, Canvas* slide) {
   bool drawn = false;
   BorderLook border;
   if (c.key == CLOCK_KEY) {
-    drawClock();
+    drawClock(clockAnimT);
     drawn = true;
   } else if (c.key == MARKETS_KEY) {
     drawMarkets();
@@ -546,12 +550,51 @@ void loop() {
         }
       }
 
+      // Previewing a holiday from the settings page: show the clock now.
+      Holiday holiday = clockHoliday();
+      Card clockCard{false, CLOCK_KEY};
+      if (holidayPreview != Holiday::None && !current.same(clockCard) && !cel.on) {
+        current = clockCard;
+        clockAnimT = 0;
+        renderCard(current, curSlide);
+        present(curSlide);
+        drawnCard = current;
+        phaseStart = now;
+      }
+      // The holiday clock's opening animation: it plays for HOLIDAY_ANIM_MS each time the
+      // clock appears (or the holiday changes, e.g. a preview), then holds still.
+      static Card animSeen;
+      static Holiday animHoliday = Holiday::None;
+      static uint32_t animStart = 0, lastAnimFrame = 0;
+      if (!current.same(clockCard)) {
+        clockAnimT = 0;
+        animSeen = current;
+      } else if (holiday == Holiday::None) {
+        clockAnimT = -1;
+        animSeen = current;
+      } else {
+        if (!animSeen.same(current) || animHoliday != holiday) {
+          animSeen = current;
+          animHoliday = holiday;
+          animStart = now;
+          clockAnimT = 0;
+        }
+        if (clockAnimT >= 0 && now - lastAnimFrame >= 30) {
+          lastAnimFrame = now;
+          uint32_t elapsed = now - animStart;
+          clockAnimT = elapsed >= HOLIDAY_ANIM_MS ? -1 : elapsed / 1000.0f;
+          renderCard(current, curSlide);
+          present(curSlide);
+        }
+      }
+
       if (blanked || version != drawnVersion || minute != drawnMinute || look != drawnLook) drawCurrent();
       blanked = false;
       bool celebrating = cel.on && current.isGame && current.key == cel.event.eventId;
       uint32_t holdFor = holdMs;
       if (current.isGame && liveOnly) holdFor = max(holdFor, LIVE_HOLD_MS);  // live games: no need to rush
       if (celebrating) holdFor = max(holdFor, CELEBRATION_HOLD_MS);
+      if (holidayPreview != Holiday::None && current.same(clockCard)) holdFor = UINT32_MAX;  // previewing: stay put
       if (now - phaseStart >= holdFor) {
         upcoming = cardAfter(current);
         if (upcoming.same(current)) {  // only one item: nothing to scroll to

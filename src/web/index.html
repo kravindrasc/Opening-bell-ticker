@@ -49,6 +49,8 @@ button { font: inherit; cursor: pointer; border: 0; border-radius: 10px; }
 .icon:hover { background: var(--chip); color: var(--text); }
 .icon:disabled { opacity: .25; pointer-events: none; }
 .btn { padding: 10px 16px; background: var(--chip); color: var(--text); font-weight: 600; }
+a.btn { display: inline-block; border-radius: 10px; text-decoration: none; white-space: nowrap; font-size: 14px; }
+#github a:not(.btn) { color: var(--accent); }
 .btn.primary { background: var(--accent); color: var(--accent-text); }
 .btn.danger { color: var(--down); }
 input[type=text], input[type=password], input[type=number], select {
@@ -157,6 +159,20 @@ body.drag-active { user-select: none; -webkit-user-select: none; }
       </div>
       <div class="screen-body" hidden>
         <p class="hint" style="margin-top:0">The time (12-hour) and date, once per rotation. It updates while it's on screen. Uses the time zone under Settings.</p>
+        <p class="hint">On holidays the clock dresses up: New Year's Day, St Patrick's Day, Easter, Mother's Day, Father's Day, July 4, Thanksgiving and Christmas. <span id="holidayToday"></span></p>
+        <div class="field"><label for="holidayPreview">Preview a holiday
+          <div class="hint">Shows it on the ticker now. Not saved; set back to Off when you're done.</div></label>
+          <div class="ctl"><select id="holidayPreview">
+            <option value="none">Off</option>
+            <option value="newyear">New Year's Day</option>
+            <option value="stpatrick">St Patrick's Day</option>
+            <option value="easter">Easter</option>
+            <option value="mothers">Mother's Day</option>
+            <option value="fathers">Father's Day</option>
+            <option value="july4">July 4</option>
+            <option value="thanksgiving">Thanksgiving</option>
+            <option value="christmas">Christmas</option>
+          </select></div></div>
       </div>
     </section>
 
@@ -323,6 +339,17 @@ body.drag-active { user-select: none; -webkit-user-select: none; }
         <button class="btn" id="fwBtn" type="button">Update</button>
       </div>
       <progress id="fwProgress" class="hidden" max="100" value="0" style="margin-top:10px"></progress>
+    </div>
+
+    <div class="subgroup" id="github">
+      <div class="sub-head"><h3>Opening Bell on GitHub</h3>
+        <a class="sub" href="https://github.com/kravindrasc/Opening-bell-ticker" target="_blank" rel="noopener">View on GitHub ↗</a></div>
+      <p class="hint" id="ghAbout" style="margin-top:0">The ticker's code, parts list, 3D-printable housing and releases.</p>
+      <div class="field"><label>Latest release<div class="hint" id="ghRelease">Loading…</div></label>
+        <div class="ctl"><a class="btn" id="ghReleaseLink" href="https://github.com/kravindrasc/Opening-bell-ticker/releases" target="_blank" rel="noopener">Release notes</a></div></div>
+      <div class="field"><label>Recent changes<ul class="hint" id="ghCommits" style="padding-left:18px;margin:4px 0 0"></ul></label></div>
+      <div class="field"><label>Project<div class="hint" id="ghStats">…</div></label>
+        <div class="ctl"><a class="btn" href="https://github.com/kravindrasc/Opening-bell-ticker/issues" target="_blank" rel="noopener">Report a problem</a></div></div>
     </div>
   </section>
 </main>
@@ -773,6 +800,52 @@ $('fwBtn').addEventListener('click', () => {
   xhr.open('POST', '/update'); xhr.send(fd);
 });
 
+// ---------- holidays ----------
+$('holidayPreview').addEventListener('change', async (e) => {
+  try {
+    await api('/api/holiday-preview', { name: e.target.value });
+    toast(e.target.value === 'none' ? 'Holiday preview off' : 'Showing it on the ticker');
+  } catch { toast('Couldn\'t reach the ticker'); }
+});
+function renderHoliday() {
+  const names = { newyear: "New Year's Day", stpatrick: "St Patrick's Day", easter: 'Easter', mothers: "Mother's Day",
+    fathers: "Father's Day", july4: 'July 4', thanksgiving: 'Thanksgiving', christmas: 'Christmas' };
+  $('holidayToday').textContent = status?.holiday && status.holiday !== 'none' && !status.holidayPreview
+    ? `Today: ${names[status.holiday]}!` : '';
+}
+
+// ---------- GitHub ----------
+// Read straight from GitHub's public API by this page (the ticker isn't involved).
+const GH = 'https://api.github.com/repos/kravindrasc/Opening-bell-ticker';
+const ghDate = (s) => new Date(s).toLocaleDateString([], { month: 'short', day: 'numeric', year: 'numeric' });
+async function loadGitHub() {
+  try {
+    const [repo, rel, commits] = await Promise.all([
+      fetch(GH).then(r => r.ok ? r.json() : null),
+      fetch(GH + '/releases/latest').then(r => r.ok ? r.json() : null),
+      fetch(GH + '/commits?per_page=4').then(r => r.ok ? r.json() : []),
+    ]);
+    if (repo?.description) $('ghAbout').textContent = repo.description;
+    if (repo) $('ghStats').textContent = `★ ${repo.stargazers_count} · ${repo.forks_count} fork${repo.forks_count === 1 ? '' : 's'} · ${repo.open_issues_count} open issue${repo.open_issues_count === 1 ? '' : 's'} · updated ${ghDate(repo.pushed_at)}`;
+    if (rel?.tag_name) {
+      const v = rel.tag_name.replace(/^v/, '');
+      const running = status?.version;
+      const note = !running ? '' : v === running ? ' · this ticker is up to date' : ` · this ticker runs v${running}`;
+      $('ghRelease').textContent = `${rel.tag_name}, ${ghDate(rel.published_at)}${note}`;
+      $('ghReleaseLink').href = rel.html_url;
+    } else {
+      $('ghRelease').textContent = 'No releases yet';
+    }
+    const list = $('ghCommits');
+    list.replaceChildren(...(Array.isArray(commits) ? commits : []).map(c =>
+      el('li', {}, el('a', { href: c.html_url, target: '_blank', rel: 'noopener' }, c.commit.message.split('\n')[0]),
+        ` · ${ghDate(c.commit.author.date)}`)));
+    if (!list.children.length) list.append(el('li', {}, 'Not available'));
+  } catch {
+    $('ghRelease').textContent = 'Couldn\'t reach GitHub';
+  }
+}
+
 // ---------- status ----------
 function renderUpdate() {
   const u = status?.update;
@@ -790,6 +863,7 @@ $('checkUpdateBtn').addEventListener('click', async () => {
   } catch { toast('Couldn\'t reach the ticker'); }
 });
 
+let ghLoaded = false;
 async function refreshStatus() {
   try {
     status = await api('/api/status');
@@ -797,6 +871,8 @@ async function refreshStatus() {
     $('status').textContent = `${status.ip} · ${status.ssid} (${bars} signal)`;
     $('version').textContent = 'v' + status.version;
     renderUpdate();
+    renderHoliday();
+    if (!ghLoaded) { ghLoaded = true; loadGitHub(); }
     $('nightNote').classList.toggle('hidden', !status.nightActive);
     if (cfg) { renderStocks(); renderTeams(); renderSummaries(); }
   } catch { $('status').textContent = 'Can\'t reach the ticker'; }
