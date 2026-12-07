@@ -16,14 +16,18 @@
 #include "web.h"
 #include "diag.h"
 #include "markets.h"
+#include "weather.h"
 
 static const char* SETUP_AP = "Ticker-Setup";
 static const char* MARKETS_KEY = "#markets";  // the world markets screen ('#' is never in a symbol)
 static const char* CLOCK_KEY = "#clock";      // the clock screen
+static const char* WEATHER_KEY = "#weather";        // weather now (always, when weather is on)
+static const char* WEATHER_HOURS_KEY = "#wx-hours";  // optional: the next hours
+static const char* WEATHER_DAYS_KEY = "#wx-days";    // optional: the next three days
 
 struct Card {
   bool isGame = false;
-  String key;  // stock symbol, ESPN event id, CLOCK_KEY or MARKETS_KEY; blank = the "No data" message
+  String key;  // stock symbol, ESPN event id, or one of the # keys above; blank = the "No data" message
   bool same(const Card& o) const { return isGame == o.isGame && key == o.key; }
 };
 
@@ -138,6 +142,12 @@ static std::vector<Card> buildCards() {
   for (auto& kind : settings.screenOrder) {
     if (kind == "clock") {
       if (settings.clockEnabled && !onlyLive && clockSet) list.push_back({false, CLOCK_KEY});
+    } else if (kind == "weather") {
+      if (settings.weatherEnabled && !onlyLive && weather.ok) {
+        list.push_back({false, WEATHER_KEY});
+        if (settings.weatherHours) list.push_back({false, WEATHER_HOURS_KEY});
+        if (settings.weatherDays) list.push_back({false, WEATHER_DAYS_KEY});
+      }
     } else if (kind == "markets") {
       if (!onlyLive && showMarketsScreen()) list.push_back({false, MARKETS_KEY});
     } else if (kind == "stocks") {
@@ -177,6 +187,16 @@ static void renderCard(const Card& c, Canvas* slide) {
   } else if (c.key == MARKETS_KEY) {
     drawMarkets();
     drawn = true;
+  } else if (c.key == WEATHER_KEY || c.key == WEATHER_HOURS_KEY || c.key == WEATHER_DAYS_KEY) {
+    lockData();
+    WeatherData w = weather;
+    unlockData();
+    if (w.ok) {
+      if (c.key == WEATHER_KEY) drawWeatherNow(w);
+      else if (c.key == WEATHER_HOURS_KEY) drawWeatherHours(w);
+      else drawWeatherDays(w);
+      drawn = true;
+    }
   } else if (!c.key.isEmpty()) {
     lockData();
     if (c.isGame) {

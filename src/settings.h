@@ -17,17 +17,25 @@ struct TeamItem {
   String name;    // e.g. "New England Patriots" (for the web page only)
 };
 
-// The four kinds of screen, in the order the owner chose on the settings page.
-static const char* const SCREEN_KINDS[4] = {"clock", "stocks", "markets", "games"};  // default order
+// The kinds of screen, in the order the owner chose on the settings page.
+static const char* const SCREEN_KINDS[5] = {"clock", "weather", "stocks", "markets", "games"};  // default order
 
 struct Settings {
-  std::vector<String> screenOrder = {"clock", "stocks", "markets", "games"};
+  std::vector<String> screenOrder = {"clock", "weather", "stocks", "markets", "games"};
   bool stocksEnabled = true;
   bool sparkline = true;         // stock screens: a chart of the session in the top-right corner
   bool sportsEnabled = true;
   bool clockEnabled = true;      // clock screen, once per rotation
   bool marketsEnabled = true;    // world markets open/closed screen, once per rotation
   bool marketsWhenUsClosed = true;  // ...but only while the NYSE is closed (overnight / weekends)
+  // Weather: the "now" screen shows whenever weather is on and a location is set; the
+  // next-hours and 3-day screens are extras that follow it.
+  bool weatherEnabled = true;
+  String weatherPlace;           // shown on the settings page only, e.g. "Boston, Massachusetts"
+  float weatherLat = NAN, weatherLon = NAN;  // NAN = no location yet
+  bool weatherCelsius = false;
+  bool weatherHours = false;     // extra screen: the next three 3-hour steps
+  bool weatherDays = false;      // extra screen: the next three days
   std::vector<StockItem> stocks;
   std::vector<TeamItem> teams;
 

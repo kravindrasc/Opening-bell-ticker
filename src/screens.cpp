@@ -10,7 +10,9 @@
 #include "display.h"
 #include "settings.h"
 #include "markets.h"
+#include "weather.h"
 #include <time.h>
+#include <utility>
 
 static const int LEFT = 2;                  // first usable column
 static const int RIGHT = PANEL_W - 3;       // last usable column (61)
@@ -421,5 +423,193 @@ void drawMessage(const String& l1, const String& l2, const String& l3, uint16_t 
     Font f = tiny ? Font::Tiny : Font::Normal;
     textCenter(tiny ? y + 1 : y, fit(*lines[i], WIDTH, f), i == 0 ? color : Colors::Gray, f);
     y += 10;
+  }
+}
+
+// ---------- weather ----------
+// Now:        icon (13x12) at x=2, big temperature at x=18, high/low column on the right,
+//             condition centered at y=22.
+// Next hours: icon over the big temperature on the left; three rows on the right
+//             (time, small icon, temperature) at y=2, 12, 22.
+// Next days:  three columns: day, icon, high (white) and low (blue).
+
+static uint16_t wxColor(char c) {
+  switch (c) {
+    case 'S': return rgb(255, 190, 0);    // sun
+    case 'M': return rgb(240, 225, 150);  // moon (pale yellow, unlike the blue market moon)
+    case 'C': return rgb(200, 205, 215);  // cloud
+    case 'D': return rgb(120, 125, 140);  // dark (rain / snow / storm) cloud
+    case 'R': return rgb(40, 120, 255);   // rain
+    case 'W': return rgb(235, 240, 255);  // snow
+    case 'B': return rgb(255, 220, 0);    // lightning
+    case 'F': return rgb(150, 150, 160);  // fog
+    default: return 0;
+  }
+}
+
+// Draws rows of pixels: '.' is empty, any other letter is a color from wxColor().
+static void sprite(int x, int y, const char* const* rows, int n) {
+  for (int r = 0; r < n; r++)
+    for (int i = 0; rows[r][i]; i++)
+      if (rows[r][i] != '.') pixel(x + i, y + r, wxColor(rows[r][i]));
+}
+#define SPRITE(x, y, ...) do { static const char* const rows_[] = {__VA_ARGS__}; \
+  sprite(x, y, rows_, sizeof(rows_) / sizeof(rows_[0])); } while (0)
+
+static void bigCloud(int x, int y, char c) {
+  static const char* const rows[] = {
+    "....###......", "..#######....", ".#########.#.", ".############",
+    "#############", "#############", ".###########."};
+  for (int r = 0; r < 7; r++)
+    for (int i = 0; rows[r][i]; i++)
+      if (rows[r][i] == '#') pixel(x + i, y + r, wxColor(c));
+}
+
+// 13 wide x 12 tall, (x,y) top-left.
+static void weatherIconBig(int x, int y, WxIcon icon) {
+  switch (icon) {
+    case WxIcon::Sun:
+      SPRITE(x + 1, y, ".....S.....", ".S...S...S.", "..S.....S..", "....SSS....", "...SSSSS...",
+             "SS.SSSSS.SS", "...SSSSS...", "....SSS....", "..S.....S..", ".S...S...S.", ".....S.....");
+      break;
+    case WxIcon::Moon:
+      SPRITE(x + 3, y + 1, "..MMMM..", ".MMM....", "MMM.....", "MMM.....", "MMM.....", "MMM.....",
+             ".MMM....", "..MMMM..");
+      break;
+    case WxIcon::Partly:
+      SPRITE(x + 4, y, "....S....", ".S.....S.", "...SSS...", "..SSSSS..", "S.SSSSS.S", "..SSSSS..");
+      bigCloud(x, y + 5, 'C');
+      break;
+    case WxIcon::PartlyNight:
+      SPRITE(x + 6, y, "..MMM.", ".MM...", "MM....", "MM....", "MM....");
+      bigCloud(x, y + 5, 'C');
+      break;
+    case WxIcon::Cloud:
+      bigCloud(x, y + 3, 'C');
+      break;
+    case WxIcon::Rain:
+      bigCloud(x, y + 1, 'D');
+      for (int dx : {2, 6, 10}) { pixel(x + dx, y + 9, wxColor('R')); pixel(x + dx - 1, y + 11, wxColor('R')); }
+      break;
+    case WxIcon::Snow:
+      bigCloud(x, y + 1, 'D');
+      for (auto p : {std::pair<int, int>{2, 9}, {6, 10}, {10, 9}, {4, 11}, {8, 11}}) pixel(x + p.first, y + p.second, wxColor('W'));
+      break;
+    case WxIcon::Storm:
+      bigCloud(x, y + 1, 'D');
+      SPRITE(x + 5, y + 6, "..BB", ".BB.", "BBBB", ".BB.", "BB..");
+      break;
+    case WxIcon::Fog:
+      for (int i = 0; i < 4; i++) {
+        static const int a[4] = {1, 0, 2, 0}, b[4] = {11, 12, 12, 10};
+        for (int xx = a[i]; xx < b[i]; xx++) pixel(x + xx, y + 2 + 3 * i, wxColor('F'));
+      }
+      break;
+  }
+}
+
+// 7 wide x 6 tall, (x,y) top-left.
+static void weatherIconSmall(int x, int y, WxIcon icon) {
+  switch (icon) {
+    case WxIcon::Sun: SPRITE(x, y, "...S...", ".S.S.S.", "..SSS..", "SSSSSSS", "..SSS..", ".S.S.S."); break;
+    case WxIcon::Moon: SPRITE(x + 1, y, ".MMM.", "MM...", "M....", "M....", "MM...", ".MMM."); break;
+    case WxIcon::Partly: SPRITE(x + 3, y, ".S.S", "SSSS", "SSS."); SPRITE(x, y + 2, ".CCC...", "CCCCC..", "CCCCCC.", "CCCCCCC"); break;
+    case WxIcon::PartlyNight: SPRITE(x + 4, y, ".MM", "MM.", "M.."); SPRITE(x, y + 2, ".CCC...", "CCCCC..", "CCCCCC.", "CCCCCCC"); break;
+    case WxIcon::Cloud: SPRITE(x, y + 1, ".CCC...", "CCCCC..", "CCCCCC.", "CCCCCCC"); break;
+    case WxIcon::Rain: SPRITE(x, y, ".DDD...", "DDDDD..", "DDDDDD.", "DDDDDDD", ".......", ".R.R.R."); break;
+    case WxIcon::Snow: SPRITE(x, y, ".DDD...", "DDDDD..", "DDDDDD.", "DDDDDDD", ".......", ".W.W.W."); break;
+    case WxIcon::Storm: SPRITE(x, y, ".DDD...", "DDDDD..", "DDDDDD.", "DDBBDDD", "..BB...", "..B...."); break;
+    case WxIcon::Fog: SPRITE(x, y, ".......", "FFFFFF.", ".......", ".FFFFFF", ".......", "FFFFF.."); break;
+  }
+}
+
+// Big temperature with a degree ring; returns the x just after it.
+static int bigTemp(int x, int y, int t) {
+  int end = bigText(x, y, String(t), Colors::White) - 2;
+  for (int r = 0; r < 4; r++)
+    for (int i = 0; i < 4; i++)
+      if ((r == 0 || r == 3) ? (i == 1 || i == 2) : (i == 0 || i == 3)) pixel(end + 2 + i, y + r, Colors::White);
+  return end + 6;
+}
+
+// Small up/down arrows (5 wide x 3 tall) for the high/low column.
+static void arrow(int x, int y, bool up, uint16_t c) {
+  for (int r = 0; r < 3; r++) {
+    int half = up ? r : 2 - r;
+    for (int i = -half; i <= half; i++) pixel(x + 2 + i, y + r, c);
+  }
+}
+
+static uint16_t warmColor() { return rgb(255, 120, 40); }
+static uint16_t coolColor() { return rgb(60, 150, 255); }
+
+void drawWeatherNow(const WeatherData& w) {
+  clear();
+  String t = String(w.temp);
+  bool wide = t.length() >= 3;  // -10 or colder, or 100 and up: no room for the high/low column
+  weatherIconBig(LEFT, 3, weatherIcon(w.code, w.isDay));
+  bigTemp(wide ? 17 : 18, 2, w.temp);
+
+  // High/low: during the day, today's high then low. After sunset, tonight's low then
+  // tomorrow's high (the next two temperatures that matter).
+  int first = w.evening ? w.tonightLow : w.hi, second = w.evening ? w.tomorrowHi : w.lo;
+  bool firstUp = !w.evening;
+  String cond = weatherText(w.code, w.isDay);
+  if (!wide) {
+    arrow(48, 4, firstUp, firstUp ? warmColor() : coolColor());
+    textRight(RIGHT, 3, String(first), firstUp ? warmColor() : coolColor(), Font::Tiny);
+    arrow(48, 12, !firstUp, firstUp ? coolColor() : warmColor());
+    textRight(RIGHT, 11, String(second), firstUp ? coolColor() : warmColor(), Font::Tiny);
+    Font f = fitting(cond, WIDTH, labelFont());
+    if (textWidth(cond, f) <= WIDTH) textCenter(22, cond, Colors::Gray, f);
+    else textCenter(23, cond, Colors::Gray, Font::Tiny);
+  } else {
+    // The temperature fills the top row: high/low move to the bottom line, under the
+    // condition in the small font.
+    textCenter(19, cond, Colors::Gray, Font::Tiny);
+    String a = String(first), b = String(second);
+    int wa = textWidth(a, Font::Tiny), wb = textWidth(b, Font::Tiny);
+    int x = (PANEL_W - (6 + wa + 6 + 6 + wb)) / 2;
+    arrow(x, 26, firstUp, firstUp ? warmColor() : coolColor());
+    text(x + 6, 25, a, firstUp ? warmColor() : coolColor(), Font::Tiny);
+    x += 6 + wa + 6;
+    arrow(x, 26, !firstUp, firstUp ? coolColor() : warmColor());
+    text(x + 6, 25, b, firstUp ? coolColor() : warmColor(), Font::Tiny);
+  }
+}
+
+static String hourLabel(int h) {
+  int h12 = h % 12 == 0 ? 12 : h % 12;
+  return String(h12) + (h < 12 ? "A" : "P");
+}
+
+void drawWeatherHours(const WeatherData& w) {
+  clear();
+  weatherIconBig(8, 1, weatherIcon(w.code, w.isDay));
+  String t = String(w.temp);
+  if (t.length() <= 2) bigTemp(LEFT, 15, w.temp);
+  else text(LEFT + (31 - textWidth(t, numberFont())) / 2, 20, t, Colors::White, numberFont());  // -10 or colder, 100 and up
+  for (int y = 1; y <= 30; y++) pixel(33, y, rgb(35, 35, 35));
+  for (int i = 0; i < 3; i++) {
+    int y = 2 + i * 10;
+    text(35, y + 1, hourLabel(w.hours[i].hour), Colors::Gray, Font::Tiny);
+    weatherIconSmall(46, y, w.hours[i].icon);
+    textRight(RIGHT, y + 1, String(w.hours[i].temp), Colors::White, Font::Tiny);
+  }
+}
+
+void drawWeatherDays(const WeatherData& w) {
+  clear();
+  static const char* const DAYS[7] = {"SUN", "MON", "TUE", "WED", "THU", "FRI", "SAT"};
+  for (int x : {22, 43})
+    for (int y = 2; y < 30; y++) pixel(x, y, rgb(30, 30, 30));
+  for (int i = 0; i < 3; i++) {
+    const WeatherDay& d = w.days[i];
+    int cx = LEFT + i * 21 + 10;
+    String lab = DAYS[d.wday % 7];
+    text(cx - textWidth(lab, Font::Tiny) / 2, 1, lab, Colors::Gray, Font::Tiny);
+    weatherIconBig(cx - 6, 7, d.icon);
+    textRight(cx - 2, 25, String(d.hi), Colors::White, Font::Tiny);
+    text(cx + 2, 25, String(d.lo), coolColor(), Font::Tiny);
   }
 }

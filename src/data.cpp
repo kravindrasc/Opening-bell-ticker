@@ -6,7 +6,9 @@
 //   sports  — every 20s during a live game, 60s if a game starts within 30 min, else 5 min
 //             (upcoming games are only shown when they start within 7 days)
 //   markets — Yahoo trading sessions every 15 min (2 min after a failure)
+//   weather — Open-Meteo every 15 min (2 min after a failure)
 #include "data.h"
+#include "weather.h"
 #include "settings.h"
 #include "markets.h"
 #include <WiFi.h>
@@ -205,7 +207,8 @@ static uint32_t refreshSports() {
 }
 
 static void dataTask(void*) {
-  uint32_t nextStocks = 0, nextSports = 0, nextMarkets = 0;
+  uint32_t nextStocks = 0, nextSports = 0, nextMarkets = 0, nextWeather = 0;
+  String lastWeatherKey;
   for (;;) {
     if (WiFi.status() == WL_CONNECTED) {
       bool force = refreshRequested;
@@ -216,12 +219,18 @@ static void dataTask(void*) {
       bool stocksOn = settings.stocksEnabled && !settings.stocks.empty();
       bool sportsOn = settings.sportsEnabled && !settings.teams.empty();
       bool marketsOn = settings.marketsEnabled;
+      bool weatherOn = settings.weatherEnabled && !isnan(settings.weatherLat);
+      // A new location, new units, or none: don't keep showing the old weather.
+      String wxKey = weatherOn ? String(settings.weatherLat, 4) + "," + String(settings.weatherLon, 4) +
+                                     (settings.weatherCelsius ? "C" : "F") : "";
+      if (wxKey != lastWeatherKey) { weather.ok = false; lastWeatherKey = wxKey; nextWeather = 0; }
       unlockData();
 
       uint32_t now = millis();
       if (stocksOn && (force || (int32_t)(now - nextStocks) >= 0)) nextStocks = millis() + refreshStocks();
       if (sportsOn && (force || (int32_t)(now - nextSports) >= 0)) nextSports = millis() + refreshSports();
       if (marketsOn && (force || (int32_t)(now - nextMarkets) >= 0)) nextMarkets = millis() + refreshMarketSessions();
+      if (weatherOn && (force || !nextWeather || (int32_t)(now - nextWeather) >= 0)) nextWeather = millis() + refreshWeather();
     }
     vTaskDelay(pdMS_TO_TICKS(1000));
   }

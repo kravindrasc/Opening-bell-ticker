@@ -1,7 +1,7 @@
 # Opening Bell
 
-Opening Bell is a 64×32 RGB LED ticker that rotates through **stock / index quotes**, a **world markets** screen
-(which exchanges are open) and **live scores** for your teams (NFL, NCAA football, MLB, NBA). One firmware does both. Each ticker is set up from a
+Opening Bell is a 64×32 RGB LED ticker that rotates through **stock / index quotes**, the **weather**, a **world markets** screen
+(which exchanges are open), a **clock** and **live scores** for your teams (NFL, NCAA football, MLB, NBA). One firmware does both. Each ticker is set up from a
 settings page on its own WiFi network: open `http://ticker.local` on any phone or laptop.
 
 ## Materials
@@ -132,10 +132,16 @@ Use **Device → Change WiFi network** to start over on a new network.
 
 The page has two parts: **Screens**, one expandable card per kind of screen, and **Settings**, which apply to all of them.
 
-**Screens.** Each card has an on/off switch and a one-line summary; tap it to open its settings. Drag a card by its grip (or focus the grip and use the arrow keys) to change the order the screens appear in on the ticker. The default order is Clock, Stocks, World markets, Games. The order is saved with the Save button.
+**Screens.** Each card has an on/off switch and a one-line summary; tap it to open its settings. Drag a card by its grip (or focus the grip and use the arrow keys) to change the order the screens appear in on the ticker. The default order is Clock, Weather, Stocks, World markets, Games. The order is saved with the Save button.
 
 - **Clock:** the local time (12-hour, big digits) and the date, once per rotation. It updates while it's on screen when the minute changes.
 - **Stocks & indices:** add any Yahoo Finance symbol (`AAPL`, `SPY`, `^GSPC`, `BTC-USD`), set a short label for the panel, and reorder. Live prices show next to each symbol. The optional Finnhub API key (a backup stock source) is here too.
+- **Weather:** search for a city or ZIP code to set the location, and pick °F or °C. Until a location is set, there's no weather screen. Then:
+  - **Now** (always shown): an icon for the current conditions, the temperature in big digits, and the condition in words underneath. A column on the right shows today's high (orange ▲) and low (blue ▼). After sunset it switches to tonight's low first, then tomorrow's high.
+  - **Next hours** (optional): the current temperature on the left, and the next three 3-hour marks on the right (for example 12 PM, 3 PM, 6 PM), each with a small icon and temperature.
+  - **3-day forecast** (optional): tomorrow and the two days after, each with an icon, the high (white) and the low (blue).
+
+  Weather comes from [Open-Meteo](https://open-meteo.com) (free, no API key). The location search on the settings page also uses Open-Meteo, straight from your browser.
 - **World markets:** one screen listing six exchanges (JPX, HKEX, SSE, XETRA, LSE, NYSE) with a green dot when open and a red dot when closed. It works from each exchange's hours, lunch breaks and daylight saving time, plus holidays: the NYSE's holiday rules are built in, and every exchange is also checked against Yahoo Finance's market-time feed every 15 minutes, which skips holidays (including lunar-calendar ones in Hong Kong and Shanghai) and knows early closes. Without internet, it falls back to the built-in hours and NYSE holidays. "Only while US markets are closed" hides it during NYSE trading hours.
 - **Games:** pick a league and search for teams. The ticker fetches the team list from ESPN (ESPN blocks browsers from fetching it directly), and to save time, your browser keeps a copy of each league's team list for a week. The college football list is large, so the first search takes a few seconds. The teams you pick are saved on the ticker itself and stay until you remove them, through restarts and firmware updates. "Celebrate scores" and "Only show live games while one is on" are here too.
   - **Celebrate scores:** when a watched team scores, the ticker jumps to that game:
@@ -178,23 +184,26 @@ src/
   stocks.cpp      Yahoo Finance quotes, Finnhub fallback
   markets.cpp     which world exchanges are open: hours, lunch breaks, DST, NYSE holidays
   markets_fetch.cpp  Yahoo market-time feed (each exchange's next session, so holidays show)
+  weather.*       Open-Meteo current conditions + forecasts, weather icons and text
   sports.cpp      ESPN scoreboard + "next game" lookups — all ESPN parsing lives here
   http_util.*     HTTPS GET that streams JSON through a filter (ESPN responses can be >1 MB)
   display.*       drawing helpers over the HUB75 driver (fonts, colors, double buffering)
-  screens.*       the stock / markets / game / message layouts
+  screens.*       the stock / weather / clock / markets / game / message layouts
   web.*           settings page + JSON API
   web/index.html  the settings page itself (plain HTML/CSS/JS, no build step)
 ```
 
-**Data sources.** Neither needs an account, but both are unofficial APIs, so expect to patch one someday:
+**Data sources.** None needs an account. Yahoo and ESPN are unofficial APIs, so expect to patch one someday:
 
 - **Scores:** ESPN's public site API (`site.api.espn.com/.../scoreboard`).
 - **Quotes:** Yahoo Finance's chart endpoint (`query1.finance.yahoo.com/v8/finance/chart/...`). A Finnhub key is an optional backup for plain stocks; it can't do indices.
+- **Weather:** Open-Meteo's forecast API (`api.open-meteo.com/v1/forecast`), a documented free API.
 
 **Refresh rates.**
 
 - **Stocks:** every 60 s while the market is open, every 30 min while it's closed.
 - **Markets:** Yahoo market-time feed every 15 min (2 min after a failure); the open/closed dots themselves update from the clock on every rotation.
+- **Weather:** every 15 min (2 min after a failure).
 - **Sports:** every 20 s during a live game, 60 s when a game starts within 30 min, otherwise every 5 min.
 
 The fetch task runs on its own core, so slow network calls never freeze the display.

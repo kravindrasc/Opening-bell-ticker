@@ -10,6 +10,7 @@
 //   POST /api/wifi-reset   forget WiFi and reboot into setup mode
 //   POST /update           firmware upload (.bin) — over-the-air update from the browser
 #include "markets.h"
+#include "weather.h"
 #include "web.h"
 #include "settings.h"
 #include "data.h"
@@ -122,6 +123,18 @@ static void handleStatus() {
     o["sparkCols"] = cols;
   }
   // World markets: open per the screen, plus Yahoo's current or next session (UTC).
+  lockData();
+  WeatherData w = weather;
+  unlockData();
+  if (w.ok) {
+    JsonObject wx = doc["weather"].to<JsonObject>();
+    wx["temp"] = w.temp;
+    wx["text"] = weatherText(w.code, w.isDay);
+    wx["hi"] = w.hi;
+    wx["lo"] = w.lo;
+    wx["evening"] = w.evening;
+    wx["ageSec"] = (millis() - w.updatedMs) / 1000;
+  }
   JsonArray markets = doc["markets"].to<JsonArray>();
   Market ms[MARKET_COUNT];
   marketStatus(time(nullptr), ms);

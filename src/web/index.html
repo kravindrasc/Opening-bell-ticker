@@ -186,6 +186,34 @@ body.drag-active { user-select: none; -webkit-user-select: none; }
       </div>
     </section>
 
+    <section class="screen" data-key="weather">
+      <div class="screen-head">
+        <button class="grip" type="button" aria-label="Drag to reorder Weather"></button>
+        <button class="expander" type="button" aria-expanded="false">
+          <span class="screen-title"><h2>Weather</h2><span class="sub" id="weatherSummary"></span></span>
+          <i class="chev" aria-hidden="true"></i>
+        </button>
+        <label class="switch" title="Show the weather"><input type="checkbox" id="weatherEnabled"><span></span></label>
+      </div>
+      <div class="screen-body" hidden>
+        <p class="hint" style="margin-top:0">Current conditions and temperature, with today's high and low (after sunset: tonight's low and tomorrow's high). From Open-Meteo, every 15 minutes.</p>
+        <div id="weatherFields">
+          <div class="field" style="display:block"><label for="weatherSearch">Location</label>
+            <div class="hint" id="weatherPlace" style="margin:4px 0 8px"></div>
+            <input type="text" id="weatherSearch" placeholder="Search a city or ZIP code…" autocomplete="off">
+            <div class="results" id="weatherResults"></div></div>
+          <div class="field"><label for="weatherCelsius">Units</label>
+            <div class="ctl"><select id="weatherCelsius"><option value="0">°F</option><option value="1">°C</option></select></div></div>
+          <div class="field"><label for="weatherHours">Next hours screen
+            <div class="hint">A second screen with the next three 3-hour marks (e.g. 3 PM, 6 PM, 9 PM).</div></label>
+            <div class="ctl"><label class="switch"><input type="checkbox" id="weatherHours"><span></span></label></div></div>
+          <div class="field"><label for="weatherDays">3-day forecast screen
+            <div class="hint">The next three days, with each day's high and low.</div></label>
+            <div class="ctl"><label class="switch"><input type="checkbox" id="weatherDays"><span></span></label></div></div>
+        </div>
+      </div>
+    </section>
+
     <section class="screen" data-key="markets">
       <div class="screen-head">
         <button class="grip" type="button" aria-label="Drag to reorder World markets"></button>
@@ -370,8 +398,8 @@ function iconBtns(arr, i, rerender) {
 function fmtPrice(p) { return p.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 }); }
 
 // ---------- screens: summaries, expand / collapse, drag to reorder ----------
-const SCREEN_KEYS = ['clock', 'stocks', 'markets', 'games'];  // default order
-const ENABLED = { clock: 'clockEnabled', stocks: 'stocksEnabled', markets: 'marketsEnabled', games: 'sportsEnabled' };
+const SCREEN_KEYS = ['clock', 'weather', 'stocks', 'markets', 'games'];  // default order
+const ENABLED = { clock: 'clockEnabled', weather: 'weatherEnabled', stocks: 'stocksEnabled', markets: 'marketsEnabled', games: 'sportsEnabled' };
 const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
 
 function renderSummaries() {
@@ -380,6 +408,10 @@ function renderSummaries() {
   $('clockSummary').textContent = `12-hour · ${zone}`;
   $('stocksSummary').textContent = (cfg.stocks.length ? plural(cfg.stocks.length, 'symbol', 'symbols') : 'No symbols yet') +
     (cfg.sparkline ? ' · sparklines' : '');
+  const extras = [cfg.weatherHours && 'next hours', cfg.weatherDays && '3-day'].filter(Boolean);
+  $('weatherSummary').textContent = (cfg.weatherPlace || 'No location yet') + (cfg.weatherCelsius ? ' · °C' : ' · °F') +
+    (extras.length ? ' · ' + extras.join(', ') : '');
+  $('weatherPlace').textContent = cfg.weatherPlace ? `Showing weather for ${cfg.weatherPlace}.` : 'No location yet: search for one below.';
   $('marketsSummary').textContent = cfg.marketsWhenUsClosed ? 'Only while US markets are closed' : 'All day';
   const live = (status?.games || []).filter(g => g.state === 'in').length;
   $('gamesSummary').textContent = (cfg.teams.length ? plural(cfg.teams.length, 'team', 'teams') : 'No teams yet') +
@@ -583,7 +615,7 @@ $('teamSearch').addEventListener('input', searchTeams);
 
 // ---------- display / night / device ----------
 function bindToggle(id) {
-  $(id).addEventListener('change', () => { cfg[id] = $(id).checked; if (id === 'nightEnabled') syncNight(); if (id === 'marketsEnabled') syncMarkets(); dirty(); });
+  $(id).addEventListener('change', () => { cfg[id] = $(id).checked; if (id === 'nightEnabled') syncNight(); if (id === 'marketsEnabled') syncMarkets(); if (id === 'weatherEnabled') syncWeather(); dirty(); });
 }
 function bindNumber(id, labelId) {
   $(id).addEventListener('input', () => {
@@ -595,10 +627,40 @@ function bindNumber(id, labelId) {
 function pctLabel(v) { return v === 0 ? 'Off' : Math.round(v / 2.55) + '%'; }
 function syncNight() { $('nightFields').style.opacity = cfg.nightEnabled ? 1 : .45; }
 function syncMarkets() { $('marketsFields').style.opacity = cfg.marketsEnabled ? 1 : .45; }
+function syncWeather() { $('weatherFields').style.opacity = cfg.weatherEnabled ? 1 : .45; }
+$('weatherCelsius').addEventListener('change', () => { cfg.weatherCelsius = $('weatherCelsius').value === '1'; dirty(); });
+
+// Location search: Open-Meteo's geocoding service, called from this browser.
+let wxTimer;
+$('weatherSearch').addEventListener('input', () => { clearTimeout(wxTimer); wxTimer = setTimeout(searchPlaces, 300); });
+async function searchPlaces() {
+  const q = $('weatherSearch').value.trim(), box = $('weatherResults');
+  if (q.length < 2) { box.replaceChildren(); return; }
+  let hits = [];
+  try {
+    const r = await fetch('https://geocoding-api.open-meteo.com/v1/search?count=8&language=en&format=json&name=' + encodeURIComponent(q));
+    hits = (await r.json()).results || [];
+  } catch {
+    if ($('weatherSearch').value.trim() === q) box.replaceChildren(el('div', { class: 'result' }, 'Couldn\'t search right now. Try again in a moment.'));
+    return;
+  }
+  if ($('weatherSearch').value.trim() !== q) return;  // a newer search is running
+  box.replaceChildren(...hits.map(h => {
+    const where = [h.admin1, h.country_code === 'US' ? '' : h.country].filter(Boolean).join(', ');
+    const label = where ? `${h.name}, ${where}` : h.name;
+    return el('button', { class: 'result', type: 'button', onclick: () => {
+      cfg.weatherPlace = label;
+      cfg.weatherLat = Math.round(h.latitude * 1e4) / 1e4;
+      cfg.weatherLon = Math.round(h.longitude * 1e4) / 1e4;
+      $('weatherSearch').value = ''; box.replaceChildren(); dirty();
+    } }, el('span', { style: 'flex:1' }, label), el('span', { class: 'meta' }, h.country_code || ''));
+  }));
+  if (!hits.length) box.replaceChildren(el('div', { class: 'result' }, 'No matches'));
+}
 function syncScroll() { $('speedField').style.opacity = cfg.scrollEnabled ? 1 : .45; }
 // A move covers the panel width plus the gap between slides (64 + 4 pixels).
 function scrollLabel(speed) { return (68 / speed).toFixed(1) + ' s'; }
-['stocksEnabled', 'sparkline', 'sportsEnabled', 'clockEnabled', 'marketsEnabled', 'marketsWhenUsClosed', 'focusLive', 'nightEnabled', 'scrollEnabled', 'celebrate'].forEach(bindToggle);
+['stocksEnabled', 'sparkline', 'sportsEnabled', 'clockEnabled', 'weatherEnabled', 'weatherHours', 'weatherDays', 'marketsEnabled', 'marketsWhenUsClosed', 'focusLive', 'nightEnabled', 'scrollEnabled', 'celebrate'].forEach(bindToggle);
 $('scrollEnabled').addEventListener('change', syncScroll);
 bindNumber('rotateSeconds');
 $('scrollSpeed').addEventListener('input', () => {
@@ -647,7 +709,7 @@ for (let h = 0; h < 24; h++) {
 ZONES.forEach(([v, l]) => $('tz').append(new Option(l, v)));
 
 function fillForm() {
-  ['stocksEnabled', 'sparkline', 'sportsEnabled', 'clockEnabled', 'marketsEnabled', 'marketsWhenUsClosed', 'focusLive', 'nightEnabled', 'scrollEnabled', 'celebrate'].forEach(id => $(id).checked = !!cfg[id]);
+  ['stocksEnabled', 'sparkline', 'sportsEnabled', 'clockEnabled', 'weatherEnabled', 'weatherHours', 'weatherDays', 'marketsEnabled', 'marketsWhenUsClosed', 'focusLive', 'nightEnabled', 'scrollEnabled', 'celebrate'].forEach(id => $(id).checked = !!cfg[id]);
   ['brightness', 'rotateSeconds', 'scrollSpeed', 'nightBrightness', 'nightStart', 'nightEnd', 'boldText'].forEach(id => $(id).value = cfg[id]);
   $('scrollSpeedVal').textContent = scrollLabel(cfg.scrollSpeed);
   $('brightnessVal').textContent = pctLabel(cfg.brightness);
@@ -659,7 +721,8 @@ function fillForm() {
   $('finnhubKey').value = '';
   $('finnhubKey').placeholder = cfg.hasFinnhubKey ? 'Saved — type to replace' : 'Not set';
   applyOrder();
-  syncNight(); syncScroll(); syncMarkets(); renderStocks(); renderTeams(); dirty();
+  $('weatherCelsius').value = cfg.weatherCelsius ? '1' : '0';
+  syncNight(); syncScroll(); syncMarkets(); syncWeather(); renderStocks(); renderTeams(); dirty();
 }
 
 // ---------- save / actions ----------

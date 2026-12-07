@@ -2,10 +2,15 @@
 // drawing target (see setTarget in display.h); the caller decides when it appears.
 #pragma once
 #include "data.h"
+#include "weather.h"
 
 void drawStock(const StockQuote& q);
 // Local time (12-hour) with AM/PM, and the date underneath.
 void drawClock();
+// Weather: current conditions with high/low; the next three 3-hour marks; the next three days.
+void drawWeatherNow(const WeatherData& w);
+void drawWeatherHours(const WeatherData& w);
+void drawWeatherDays(const WeatherData& w);
 // World stock exchanges, open or closed (see markets.h).
 void drawMarkets();
 // Score celebrations: which team's row to emphasise, and how.

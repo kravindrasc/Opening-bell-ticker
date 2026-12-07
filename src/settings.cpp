@@ -28,6 +28,15 @@ void settingsToJson(const Settings& s, JsonDocument& doc) {
   doc["clockEnabled"] = s.clockEnabled;
   doc["marketsEnabled"] = s.marketsEnabled;
   doc["marketsWhenUsClosed"] = s.marketsWhenUsClosed;
+  doc["weatherEnabled"] = s.weatherEnabled;
+  doc["weatherPlace"] = s.weatherPlace;
+  if (!isnan(s.weatherLat) && !isnan(s.weatherLon)) {
+    doc["weatherLat"] = s.weatherLat;
+    doc["weatherLon"] = s.weatherLon;
+  }
+  doc["weatherCelsius"] = s.weatherCelsius;
+  doc["weatherHours"] = s.weatherHours;
+  doc["weatherDays"] = s.weatherDays;
   JsonArray stocks = doc["stocks"].to<JsonArray>();
   for (auto& st : s.stocks) {
     JsonObject o = stocks.add<JsonObject>();
@@ -79,6 +88,20 @@ bool settingsFromJson(Settings& s, JsonVariantConst in) {
   if (in["clockEnabled"].is<bool>()) s.clockEnabled = in["clockEnabled"];
   if (in["marketsEnabled"].is<bool>()) s.marketsEnabled = in["marketsEnabled"];
   if (in["marketsWhenUsClosed"].is<bool>()) s.marketsWhenUsClosed = in["marketsWhenUsClosed"];
+  if (in["weatherEnabled"].is<bool>()) s.weatherEnabled = in["weatherEnabled"];
+  if (in["weatherPlace"].is<const char*>()) s.weatherPlace = in["weatherPlace"].as<const char*>();
+  // A location is set as a pair; null (or anything out of range) clears it.
+  if (in["weatherLat"].is<float>() && in["weatherLon"].is<float>() &&
+      fabsf(in["weatherLat"].as<float>()) <= 90 && fabsf(in["weatherLon"].as<float>()) <= 180) {
+    s.weatherLat = in["weatherLat"];
+    s.weatherLon = in["weatherLon"];
+  } else if (in["weatherLat"].isNull() && in.containsKey("weatherLat")) {
+    s.weatherLat = s.weatherLon = NAN;
+    s.weatherPlace = "";
+  }
+  if (in["weatherCelsius"].is<bool>()) s.weatherCelsius = in["weatherCelsius"];
+  if (in["weatherHours"].is<bool>()) s.weatherHours = in["weatherHours"];
+  if (in["weatherDays"].is<bool>()) s.weatherDays = in["weatherDays"];
 
   if (in["stocks"].is<JsonArrayConst>()) {
     s.stocks.clear();
