@@ -13,8 +13,27 @@ What one ticker takes, as built:
 | 64×32 RGB LED panel (Waveshare RGB-Matrix-P2.5-64×32) | [Amazon B0BRBGHFKQ](https://www.amazon.com/dp/B0BRBGHFKQ) | Comes with the HUB75 ribbon cable and power lead. |
 | ESP32-S3-N16R8 dev board | [Amazon B0CKXJLP4B](https://www.amazon.com/dp/B0CKXJLP4B) | The controller. |
 | 5 V USB-C power supply (optional) | [Amazon B0DPHHX2ZT](https://www.amazon.com/dp/B0DPHHX2ZT) | Any 5 V source works, as long as it supplies **3 A or more**. |
+| 8× M3 screws (16 mm and 8 mm) | | To assemble the 3D-printed housing (below). |
+| 3D-printed housing | [`enclosure/`](enclosure/) | Two parts, printed in PLA. |
 | Hookup wire, solder, heat-shrink or tape | | To connect the ribbon to the board, and for the power and ground wires. |
 | Multimeter (continuity mode) | | Not strictly needed, but it makes checking the wiring before power-up easy. |
+
+## Housing
+
+The files are in [`enclosure/`](enclosure/):
+
+| File | What it is |
+|---|---|
+| [`housing-shell.stl`](enclosure/housing-shell.stl) | The main shell, 158.6 × 79 × 25 mm. |
+| [`housing-plate.stl`](enclosure/housing-plate.stl) | The flat plate, 158.6 × 79 × 1.5 mm. |
+| [`opening-bell-housing.3mf`](enclosure/opening-bell-housing.3mf) | Both parts laid out on one plate, with the print settings below (Bambu Studio). |
+| [`opening-bell-housing.step`](enclosure/opening-bell-housing.step) | The editable CAD source, for changing the design in Fusion, Onshape, FreeCAD, Shapr3D and so on. |
+
+GitHub shows the STL files as 3D models you can rotate: click one to see it.
+
+**Print settings used:** PLA, 0.4 mm nozzle, 0.2 mm layers, 6 walls, 25% infill, no supports. They were printed on a Bambu Lab P1S, but any printer with a bed of at least 160 mm works.
+
+**Assembly:** 8× M3 screws, a mix of 16 mm and 8 mm.
 
 ## Hardware
 
