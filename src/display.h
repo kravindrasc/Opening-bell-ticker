@@ -29,6 +29,19 @@ void clear();  // clears the current target
 void show();   // presents the scratch canvas
 
 void present(Canvas* c);
+
+// Rolling numbers. Every piece of text that contains a digit is remembered with the canvas
+// it was drawn on. presentRoll() shows `to`, but first animates each digit that differs from
+// `from` like an odometer: the old digit slides out and the new one slides in, upward when
+// the number went up and downward when it went down. Blocks for about `durationMs` (only
+// when something changed; otherwise it's a plain present).
+void presentRoll(Canvas* from, Canvas* to, uint32_t durationMs);
+// Forces the direction of numbers drawn from now on: +1 = always up (a clock only ever
+// goes forward), -1 = always down, 0 = decide from the values (the default).
+void rollDirection(int dir);
+// For numbers drawn without their sign (a stock's change): -1 = treat them as negative
+// when deciding the direction. Reset to 1 afterwards.
+void rollSign(int sign);
 // Shows `from` moved `offset` pixels to the left, followed by `gap` blank columns, then `to`.
 // offset 0 = only `from`; offset PANEL_W + gap = only `to`.
 void presentScroll(Canvas* from, Canvas* to, int offset, int gap);

@@ -129,7 +129,11 @@ void drawStock(const StockQuote& q) {
   String pct = String(fabsf(q.changePct), 2) + "%";
   int pctX = LEFT + 9;
   Font pf = fitting(pct, RIGHT + 1 - pctX, labelFont());
+  // The percentage is shown without its sign, so tell the roll what it really is: a loss
+  // getting bigger rolls down, like the price.
+  rollSign(q.change < 0 ? -1 : 1);
   text(pctX, 22, fit(pct, RIGHT + 1 - pctX, pf), c, pf);
+  rollSign(1);
 }
 
 // ---------- clock ----------
@@ -138,6 +142,7 @@ void drawStock(const StockQuote& q) {
 
 void drawClock() {
   clear();
+  rollDirection(1);  // time only goes forward: 12:59 -> 1:00 rolls up too
   time_t now = time(nullptr);
   struct tm t;
   localtime_r(&now, &t);
@@ -160,6 +165,7 @@ void drawClock() {
   d.toUpperCase();
   Font df = fitting(d, WIDTH, labelFont());
   textCenter(22, d, Colors::Gray, df);
+  rollDirection(0);
 }
 
 // ---------- markets ----------
@@ -592,7 +598,9 @@ void drawWeatherHours(const WeatherData& w) {
   for (int y = 1; y <= 30; y++) pixel(33, y, rgb(35, 35, 35));
   for (int i = 0; i < 3; i++) {
     int y = 2 + i * 10;
+    rollDirection(1);  // 9P -> 12A is later, not less
     text(35, y + 1, hourLabel(w.hours[i].hour), Colors::Gray, Font::Tiny);
+    rollDirection(0);
     weatherIconSmall(46, y, w.hours[i].icon);
     textRight(RIGHT, y + 1, String(w.hours[i].temp), Colors::White, Font::Tiny);
   }

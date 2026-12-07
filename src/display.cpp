@@ -1,6 +1,8 @@
 #include "display.h"
 #include <ESP32-HUB75-MatrixPanel-I2S-DMA.h>
 #include <Fonts/TomThumb.h>
+#include <map>
+#include <vector>
 
 static MatrixPanel_I2S_DMA* panel = nullptr;
 static Canvas* scratch = nullptr;  // default drawing target (boot/status messages)
@@ -11,6 +13,27 @@ static volatile uint32_t frameCount = 0;
 
 namespace Colors {
 uint16_t White, Gray, DimGray, Green, Red, Yellow, Amber, Cyan, Blue;
+}
+
+// ---------- rolling numbers: what was drawn where ----------
+enum RunFont : uint8_t { RF_Normal, RF_Tiny, RF_Bold, RF_Big };
+struct NumberRun {
+  int16_t x, y;
+  uint8_t font;
+  int8_t dir;     // forced direction, or 0 = from the values
+  int8_t sign;    // -1: the text is a negative number shown without its minus sign
+  String s;
+};
+static std::map<Canvas*, std::vector<NumberRun>> numberRuns;
+static int8_t forcedDir = 0, valueSign = 1;
+
+void rollDirection(int dir) { forcedDir = dir > 0 ? 1 : dir < 0 ? -1 : 0; }
+void rollSign(int sign) { valueSign = sign < 0 ? -1 : 1; }
+
+static void recordRun(int x, int y, const String& s, uint8_t font) {
+  bool digit = false;
+  for (char ch : s) digit |= isdigit((unsigned char)ch);
+  if (digit) numberRuns[canvas].push_back({(int16_t)x, (int16_t)y, font, forcedDir, valueSign, s});
 }
 
 uint16_t rgb(uint8_t r, uint8_t g, uint8_t b) {
@@ -69,7 +92,10 @@ Canvas* createCanvas() {
 
 void setTarget(Canvas* c) { canvas = c ? c : scratch; }
 
-void clear() { canvas->fillScreen(0); }
+void clear() {
+  canvas->fillScreen(0);
+  numberRuns[canvas].clear();
+}
 
 // Sends the mirror to the LEDs: draw into the hidden buffer, then swap it in.
 static volatile uint32_t pushUs = 0;
@@ -199,6 +225,7 @@ int textWidth(const String& s, Font f) {
 }
 
 void text(int x, int y, const String& s, uint16_t color, Font f) {
+  recordRun(x, y, s, f == Font::Bold ? RF_Bold : f == Font::Tiny ? RF_Tiny : RF_Normal);
   if (f == Font::Bold) {
     canvas->setFont(nullptr);
     for (size_t i = 0; i < s.length(); i++) {
@@ -243,6 +270,7 @@ int bigTextWidth(const String& s) {
 }
 
 int bigText(int x, int y, const String& s, uint16_t c) {
+  recordRun(x, y, s, RF_Big);
   canvas->setFont(nullptr);
   for (char ch : s) {
     if (ch == ':') {
@@ -276,4 +304,126 @@ void moon(int x, int y, uint16_t c) {
   for (int r = 0; r < 7; r++)
     for (int col = 0; col < 5; col++)
       if (rows[r][col] == '#') canvas->drawPixel(x + col, y + r, c);
+}
+
+// ---------- rolling numbers: the animation ----------
+
+// Each font's character cell: advance, glyph width and height (from the text's top row).
+static int runAdvance(uint8_t font, char ch) {
+  switch (font) {
+    case RF_Tiny: return 4;
+    case RF_Bold: return 7;
+    case RF_Big: return ch == ':' ? 4 : 12;
+    default: return 6;
+  }
+}
+static int runCellWidth(uint8_t font, char ch) {
+  switch (font) {
+    case RF_Tiny: return 3;
+    case RF_Bold: return 6;
+    case RF_Big: return ch == ':' ? 2 : 10;
+    default: return 5;
+  }
+}
+static int runHeight(uint8_t font) { return font == RF_Big ? 16 : font == RF_Tiny ? 6 : 8; }
+static int runWidth(const NumberRun& r) {
+  int w = 0;
+  for (size_t i = 0; i < r.s.length(); i++) w += runAdvance(r.font, r.s[i]);
+  return w ? w - (runAdvance(r.font, r.s[r.s.length() - 1]) - runCellWidth(r.font, r.s[r.s.length() - 1])) : 0;
+}
+
+// The number a piece of text shows: its digits (and a decimal point) in order, so
+// "$1,234.50" -> 1234.5, "10:01" -> 1001, "-3" -> -3. False if it has no digits.
+static bool runValue(const String& s, double& v) {
+  String d;
+  bool neg = false, any = false;
+  for (size_t i = 0; i < s.length(); i++) {
+    char ch = s[i];
+    if (isdigit((unsigned char)ch)) { d += ch; any = true; }
+    else if (ch == '.' && any && d.indexOf('.') < 0) d += ch;
+    else if (ch == '-' && !any) neg = true;
+  }
+  if (!any) return false;
+  v = atof(d.c_str()) * (neg ? -1 : 1);
+  return true;
+}
+
+struct RollCell { int16_t x, y, w, h; int8_t dir; };
+
+static void findRollCells(const std::vector<NumberRun>& before, const std::vector<NumberRun>& after,
+                          std::vector<RollCell>& cells) {
+  for (auto& n : after) {
+    int nw = runWidth(n);
+    for (auto& o : before) {
+      if (o.font != n.font || o.y != n.y) continue;
+      int ow = runWidth(o);
+      if (o.x + ow <= n.x || n.x + nw <= o.x) continue;  // not the same spot
+      if (o.s == n.s && o.x == n.x) break;              // unchanged
+      int8_t dir = n.dir;
+      if (!dir) {
+        double a, b;
+        if (!runValue(o.s, a) || !runValue(n.s, b)) break;
+        a *= o.sign;
+        b *= n.sign;
+        dir = b > a ? 1 : b < a ? -1 : 0;
+        if (!dir) dir = 1;  // same value, different text: roll up
+      }
+      int h = runHeight(n.font);
+      if (o.x == n.x && o.s.length() == n.s.length()) {
+        // Same layout: roll just the characters that changed.
+        int x = n.x;
+        for (size_t i = 0; i < n.s.length(); i++) {
+          if (n.s[i] != o.s[i]) cells.push_back({(int16_t)x, n.y, (int16_t)runCellWidth(n.font, n.s[i]), (int16_t)h, dir});
+          x += runAdvance(n.font, n.s[i]);
+        }
+      } else {
+        // The text got longer, shorter or moved: roll the whole thing.
+        int x0 = min(o.x, n.x), x1 = max(o.x + ow, n.x + nw);
+        cells.push_back({(int16_t)x0, n.y, (int16_t)(x1 - x0), (int16_t)h, dir});
+      }
+      break;
+    }
+  }
+}
+
+void presentRoll(Canvas* from, Canvas* to, uint32_t durationMs) {
+  std::vector<RollCell> cells;
+  findRollCells(numberRuns[from], numberRuns[to], cells);
+  if (cells.empty() || durationMs == 0) { present(to); return; }
+
+  const uint16_t* a = from->getBuffer();
+  const uint16_t* b = to->getBuffer();
+  uint32_t start = millis();
+  int shown = -1;
+  for (;;) {
+    float t = (millis() - start) / (float)durationMs;
+    if (t >= 1.0f) break;
+    float eased = 0.5f - 0.5f * cosf(PI * t);  // gentle start and finish
+    int step = (int)(eased * 1000);
+    if (step != shown) {
+      shown = step;
+      memcpy(mirror, b, sizeof(mirror));
+      for (auto& c : cells) {
+        int p = (int)lroundf(eased * c.h);  // rows moved so far
+        for (int r = 0; r < c.h; r++) {
+          int y = c.y + r;
+          if (y < 0 || y >= PANEL_H) continue;
+          // Up: everything moves up, the new digit comes in from below. Down: the reverse.
+          int src = c.dir > 0 ? r + p : r - p;
+          const uint16_t* buf = a;
+          if (src >= c.h) { src -= c.h; buf = b; }
+          else if (src < 0) { src += c.h; buf = b; }
+          int sy = c.y + src;
+          for (int i = 0; i < c.w; i++) {
+            int x = c.x + i;
+            if (x < 0 || x >= PANEL_W) continue;
+            mirror[y * PANEL_W + x] = (sy >= 0 && sy < PANEL_H) ? buf[sy * PANEL_W + x] : 0;
+          }
+        }
+      }
+      pushMirror();
+    }
+    delay(1);
+  }
+  present(to);
 }

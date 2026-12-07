@@ -36,6 +36,7 @@ struct Card {
 // The current and next slides are drawn into their own canvases first, then slid across.
 enum class Phase { Boot, Hold, Scroll };
 static const int SLIDE_GAP = 4;  // blank columns between slides while scrolling
+static const uint32_t ROLL_MS = 400;  // how long a changed number takes to roll into place
 
 static Phase phase = Phase::Boot;
 static uint32_t phaseStart = 0;
@@ -454,9 +455,22 @@ void loop() {
   GameHighlight hlNow;
   BorderLook borderNow;
   int look = (cel.on && current.isGame && current.key == cel.event.eventId) ? celebrationLook(now, hlNow, borderNow) : -1;
+  // Redrawing the card that's already on screen: numbers that changed roll into place
+  // (see presentRoll). The spare slide is free while holding, so the new picture is drawn
+  // there and the two swap afterwards.
+  static Card drawnCard;
+  static bool drawnAny = false;
   auto drawCurrent = [&]() {
-    renderCard(current, curSlide);
-    present(curSlide);
+    if (drawnAny && !blanked && current.same(drawnCard)) {
+      renderCard(current, nextSlide);
+      presentRoll(curSlide, nextSlide, ROLL_MS);
+      std::swap(curSlide, nextSlide);
+    } else {
+      renderCard(current, curSlide);
+      present(curSlide);
+    }
+    drawnCard = current;
+    drawnAny = true;
     drawnVersion = version;
     drawnMinute = minute;
     drawnLook = look;
@@ -502,6 +516,7 @@ void loop() {
             } else {
               std::swap(curSlide, nextSlide);
               current = upcoming;
+              drawnCard = current;  // the slide now on screen shows this card: later redraws roll
               startCelebration(ev, now);
               look = celebrationLook(now, hlNow, borderNow);
               drawCurrent();
@@ -532,6 +547,7 @@ void loop() {
         } else {
           std::swap(curSlide, nextSlide);
           current = upcoming;
+          drawnCard = current;  // the slide now on screen shows this card: later redraws roll
           present(curSlide);
         }
       }
@@ -557,6 +573,7 @@ void loop() {
         lastScrollMaxGapMs = maxGapUs / 1000.0f;
         std::swap(curSlide, nextSlide);
         current = upcoming;
+        drawnCard = current;  // the slide now on screen shows this card: later redraws roll
         if (celAfterScroll) {
           startCelebration(pendingEvent, now);
           celAfterScroll = false;

@@ -174,6 +174,10 @@ A team's next game is shown once it's within 7 days, so teams that are out of se
 Before a game, the screen shows each team's record, the start time (`SUN 4:25P`), and the TV network.
 After it, the screen shows `FINAL` with the losing score dimmed.
 
+**Rolling numbers.** When a number changes while its screen is showing (the clock ticking over, a new stock price, a score, the temperature), the digits that changed roll into place like an odometer. They roll up when the number went up and down when it went down. The clock always rolls up, and a stock's percentage rolls the same way as its price. The roll takes 0.4 seconds (`ROLL_MS` in `main.cpp`).
+
+![Rolling numbers](mockups/number-roll.gif)
+
 ## How it works
 
 ```
