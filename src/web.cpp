@@ -188,6 +188,7 @@ static void handleStatus() {
     o["homeScore"] = g.home.score;
     o["state"] = g.state;
     o["detail"] = g.shortDetail;
+    o["start"] = (long long)g.start;
   }
   doc["stocksAgeSec"] = dataStore.stocksUpdatedMs ? (millis() - dataStore.stocksUpdatedMs) / 1000 : -1;
   doc["sportsAgeSec"] = dataStore.sportsUpdatedMs ? (millis() - dataStore.sportsUpdatedMs) / 1000 : -1;

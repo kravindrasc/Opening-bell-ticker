@@ -31,11 +31,11 @@ struct TeamLine {
   bool hasBall = false;  // football possession
 };
 
-enum class Sport : uint8_t { Football, Baseball, Basketball };
+enum class Sport : uint8_t { Football, Baseball, Basketball, Hockey };
 
 struct Game {
   String eventId;
-  String league;       // "nfl", "college-football", "mlb", "nba"
+  String league;       // "nfl", "college-football", "mlb", "nba", "nhl"
   Sport sport = Sport::Football;
   String state;        // "pre", "in", "post"
   String statusName;   // ESPN status.type.name, e.g. STATUS_HALFTIME
@@ -60,7 +60,7 @@ enum class Celebration : uint8_t { Subtle, Normal, Big };
 struct ScoreEvent {
   String eventId;
   bool home;          // which team scored (or took the lead)
-  Celebration level;  // Big = touchdown, Normal = other football scores / runs, Subtle = basketball
+  Celebration level;  // Big = touchdown, Normal = other football scores / runs / goals, Subtle = basketball
   bool ours = true;   // true if the scoring team is one the owner watches (green), else red
 };
 
@@ -90,5 +90,5 @@ void requestRefresh();
 
 // Fetchers (stocks.cpp / sports.cpp). They do network I/O and must not hold the lock.
 bool fetchQuote(const String& symbol, const String& finnhubKey, StockQuote& out);
-bool fetchScoreboard(const String& league, std::vector<Game>& out);
-bool fetchNextGame(const String& league, const String& teamId, Game& out);
+// date: "" = ESPN's current board (today, or this week for football); "YYYYMMDD" = that US Eastern day.
+bool fetchScoreboard(const String& league, std::vector<Game>& out, const String& date = "");

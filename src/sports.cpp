@@ -1,6 +1,6 @@
 // Scores from ESPN's public site API (no key). Endpoints used:
-//   /apis/site/v2/sports/{sport}/{league}/scoreboard   — today's/this week's games, live
-//   /apis/site/v2/sports/{sport}/{league}/teams/{id}    — a team's next game (when not on the scoreboard)
+//   /apis/site/v2/sports/{sport}/{league}/scoreboard              — today's/this week's games, live
+//   /apis/site/v2/sports/{sport}/{league}/scoreboard?dates=YYYYMMDD — one day's games (recent finals, upcoming)
 // These are unofficial and could change; parsing is kept in this one file to make fixes easy.
 #include "data.h"
 #include "settings.h"
@@ -25,6 +25,7 @@ static time_t parseIsoUtc(const char* s) {
 static Sport sportFor(const String& league) {
   if (league == "mlb") return Sport::Baseball;
   if (league == "nba") return Sport::Basketball;
+  if (league == "nhl") return Sport::Hockey;
   return Sport::Football;
 }
 
@@ -47,7 +48,7 @@ static void readCompetitor(JsonVariantConst c, TeamLine& t) {
   t.record = c["records"][0]["summary"] | "";
 }
 
-bool fetchScoreboard(const String& league, std::vector<Game>& out) {
+bool fetchScoreboard(const String& league, std::vector<Game>& out, const String& date) {
   const char* path = leaguePath(league);
   if (!path) return false;
 
@@ -79,6 +80,8 @@ bool fetchScoreboard(const String& league, std::vector<Game>& out) {
   String url = String(ESPN) + path + "/scoreboard";
   // College: ask for every FBS game, not just ESPN's featured top-25 list.
   if (league == "college-football") url += "?groups=80&limit=300";
+  // A date (YYYYMMDD, US Eastern) asks for that day's games instead of the current board.
+  if (date.length()) url += String(url.indexOf('?') < 0 ? "?" : "&") + "dates=" + date;
 
   JsonDocument doc;
   if (!httpGetJson(url, doc, filter)) return false;
@@ -114,53 +117,4 @@ bool fetchScoreboard(const String& league, std::vector<Game>& out) {
     out.push_back(g);
   }
   return true;
-}
-
-bool fetchNextGame(const String& league, const String& teamId, Game& g) {
-  const char* path = leaguePath(league);
-  if (!path) return false;
-
-  JsonDocument filter;
-  JsonObject team = filter["team"].to<JsonObject>();
-  team["record"]["items"][0]["summary"] = true;
-  team["color"] = true;
-  team["alternateColor"] = true;
-  JsonObject ev = team["nextEvent"][0].to<JsonObject>();
-  ev["id"] = true;
-  ev["date"] = true;
-  JsonObject comp = ev["competitions"][0].to<JsonObject>();
-  comp["status"]["type"]["state"] = true;
-  comp["status"]["type"]["name"] = true;
-  comp["status"]["type"]["shortDetail"] = true;
-  comp["competitors"][0]["homeAway"] = true;
-  comp["competitors"][0]["team"]["id"] = true;
-  comp["competitors"][0]["team"]["abbreviation"] = true;
-  comp["broadcasts"][0]["media"]["shortName"] = true;
-
-  JsonDocument doc;
-  if (!httpGetJson(String(ESPN) + path + "/teams/" + teamId, doc, filter)) return false;
-
-  JsonObjectConst e = doc["team"]["nextEvent"][0];
-  if (e.isNull()) return false;  // off-season
-  JsonObjectConst c = e["competitions"][0];
-
-  g = Game();
-  g.eventId = e["id"] | "";
-  g.league = league;
-  g.sport = sportFor(league);
-  g.start = parseIsoUtc(e["date"]);
-  readStatus(c["status"], g);
-  for (JsonObjectConst side : c["competitors"].as<JsonArrayConst>()) {
-    String ha = side["homeAway"] | "";
-    TeamLine& t = ha == "home" ? g.home : g.away;
-    t.id = side["team"]["id"] | "";
-    t.abbr = side["team"]["abbreviation"] | "";
-    if (t.id == teamId) {
-      t.color = doc["team"]["color"] | "";
-      t.altColor = doc["team"]["alternateColor"] | "";
-      t.record = doc["team"]["record"]["items"][0]["summary"] | "";
-    }
-  }
-  g.broadcast = c["broadcasts"][0]["media"]["shortName"] | "";
-  return g.eventId.length() > 0;
 }

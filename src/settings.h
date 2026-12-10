@@ -11,7 +11,7 @@ struct StockItem {
 };
 
 struct TeamItem {
-  String league;  // "nfl", "college-football", "mlb", "nba"
+  String league;  // "nfl", "college-football", "mlb", "nba", "nhl"
   String id;      // ESPN team id
   String abbr;    // e.g. "NE"
   String name;    // e.g. "New England Patriots" (for the web page only)

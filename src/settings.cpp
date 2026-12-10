@@ -10,6 +10,7 @@ const char* leaguePath(const String& league) {
   if (league == "college-football") return "football/college-football";
   if (league == "mlb") return "baseball/mlb";
   if (league == "nba") return "basketball/nba";
+  if (league == "nhl") return "hockey/nhl";
   return nullptr;
 }
 

@@ -662,6 +662,14 @@ static String periodLabel(const Game& g) {
     String half = d.startsWith("TOP") ? "TOP" : d.startsWith("BOT") ? "BOT" : d.startsWith("MID") ? "MID" : d.startsWith("END") ? "END" : "INN";
     return half + " " + String(p);
   }
+  if (g.sport == Sport::Hockey) {
+    // P1-P3, then OT (playoffs: 2OT, 3OT...), or SO for a regular-season shootout.
+    String d = g.shortDetail;
+    d.toUpperCase();
+    if (d.indexOf("SO") >= 0 || d.indexOf("SHOOTOUT") >= 0) return "SO";
+    if (p <= 3) return "P" + String(p);
+    return p == 4 ? "OT" : String(p - 3) + "OT";
+  }
   if (p <= 4) return "Q" + String(p);
   if (p == 5) return "OT";
   return String(p - 4) + "OT";
@@ -740,9 +748,17 @@ static const Icon BASKETBALL = {7, 7, {"..ODO..",
                                        "OOODOOO",
                                        ".OODOO.",
                                        "..ODO.."}};
+// A stick on the diagonal with its blade along the bottom, and a puck beside it.
+static const Icon HOCKEY = {7, 7, {"......S",
+                                   ".....S.",
+                                   "....S..",
+                                   "...S...",
+                                   "..S....",
+                                   "SSS..PP",
+                                   ".....PP"}};
 
 static const Icon& iconFor(Sport s) {
-  return s == Sport::Baseball ? BASEBALL : s == Sport::Basketball ? BASKETBALL : FOOTBALL;
+  return s == Sport::Baseball ? BASEBALL : s == Sport::Basketball ? BASKETBALL : s == Sport::Hockey ? HOCKEY : FOOTBALL;
 }
 
 static uint16_t iconColor(char c) {
@@ -752,6 +768,8 @@ static uint16_t iconColor(char c) {
     case 'R': return rgb(230, 30, 30);   // baseball stitches
     case 'O': return rgb(255, 110, 0);   // basketball
     case 'D': return rgb(60, 15, 0);     // basketball seams
+    case 'S': return rgb(200, 150, 80);  // hockey stick
+    case 'P': return rgb(110, 110, 120); // puck (black would vanish on the panel)
     default: return 0;
   }
 }

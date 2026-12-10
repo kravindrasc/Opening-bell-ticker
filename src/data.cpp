@@ -3,8 +3,9 @@
 //
 // Refresh cadence:
 //   stocks  — every 60s while the market is open (or the clock is not set yet), every 30 min otherwise
-//   sports  — every 20s during a live game, 60s if a game starts within 30 min, else 5 min
-//             (upcoming games are only shown when they start within 7 days)
+//   sports  — today's board every 20s during a live game, 60s if a game starts within 30 min,
+//             else 5 min; the boards for the 2 days either side once an hour. A game shows from
+//             48 hours before it starts until 48 hours after it ends (see SPORTS_WINDOW).
 //   markets — Yahoo trading sessions every 15 min (2 min after a failure)
 //   movers  — Yahoo gainers / losers / most active lists, every 5 min while the NYSE is open (30 when closed)
 //   weather — Open-Meteo every 15 min (2 min after a failure)
@@ -16,6 +17,7 @@
 #include "movers.h"
 #include <WiFi.h>
 #include <map>
+#include <algorithm>
 #include <time.h>
 
 DataStore dataStore;
@@ -27,9 +29,22 @@ void lockData() { xSemaphoreTakeRecursive(mutex, portMAX_DELAY); }
 void unlockData() { xSemaphoreGiveRecursive(mutex); }
 void requestRefresh() { refreshRequested = true; }
 
-// Teams that aren't on today's scoreboard: remember their next game for an hour.
-struct NextGameCache { Game game; bool found; uint32_t fetchedMs; };
-static std::map<String, NextGameCache> nextGameCache;
+// Games show from 48 hours before they start until 48 hours after they end.
+static const time_t SPORTS_WINDOW = 48 * 3600;
+// ESPN doesn't say when a game ended, so it's estimated from the start: a typical length.
+static time_t typicalLength(Sport s) {
+  switch (s) {
+    case Sport::Football: return 3 * 3600 + 30 * 60;
+    case Sport::Basketball:
+    case Sport::Hockey: return 2 * 3600 + 30 * 60;
+    default: return 3 * 3600;  // baseball
+  }
+}
+// The boards for the days either side of today (recent finals and upcoming games), per
+// league, refetched once an hour: finals don't change, and upcoming games only need their
+// start time and TV network.
+struct DayBoards { std::vector<Game> games; uint32_t fetchedMs = 0; bool ok = false; };
+static std::map<String, DayBoards> dayBoards;
 
 static uint32_t refreshStocks() {
   lockData();
@@ -71,6 +86,7 @@ static uint32_t refreshStocks() {
 //   football:   every score; 6+ points at once (a touchdown) is a Big one. The extra point
 //               or two-point try right after a touchdown is not celebrated again.
 //   baseball:   every run.
+//   hockey:     every goal.
 //   basketball: only lead changes and the final buzzer (baskets are too frequent).
 static std::map<String, uint32_t> lastTouchdownMs;
 
@@ -135,7 +151,7 @@ static uint32_t refreshSports() {
   std::vector<Game> previous = dataStore.games;
   unlockData();
 
-  // One scoreboard request per league, shared by every team in it.
+  // One request per league for today's board (live scores), shared by every team in it.
   std::map<String, std::vector<Game>> boards;
   std::map<String, bool> boardOk;
   for (auto& t : teams) {
@@ -145,45 +161,58 @@ static uint32_t refreshSports() {
     boards[t.league] = games;
   }
 
-  // Upcoming games more than 7 days away aren't shown, so an off-season team (whose
-  // "next game" may be months off, e.g. spring training) drops out of the rotation.
-  // Until the clock is set we can't tell, so nothing is left out.
   time_t nowUtc = time(nullptr);
   bool clockSet = nowUtc >= 1700000000;
-  auto tooFarOff = [&](const Game& g) {
-    return clockSet && g.state == "pre" && g.start - nowUtc > 7 * 86400;
+
+  // Once an hour, the boards for the 2 days before and after today. ESPN's days are US
+  // Eastern; a fixed UTC-5 is close enough here (the window below does the exact cut).
+  if (clockSet) {
+    for (auto& kv : boardOk) {
+      DayBoards& db = dayBoards[kv.first];
+      if (db.ok && millis() - db.fetchedMs < 60 * 60 * 1000) continue;
+      std::vector<Game> games;
+      bool ok = true;
+      for (int d : {-2, -1, 1, 2}) {
+        time_t t = nowUtc - 5 * 3600 + d * 86400;
+        struct tm tmv;
+        gmtime_r(&t, &tmv);
+        char date[9];
+        strftime(date, sizeof(date), "%Y%m%d", &tmv);
+        ok &= fetchScoreboard(kv.first, games, date);
+      }
+      if (ok || !db.ok) { db.games = games; db.ok = ok; }
+      db.fetchedMs = millis();  // a failure retries in an hour too, keeping what it had
+    }
+  }
+
+  // A game shows from 48 hours before it starts until 48 hours after it (probably) ended.
+  // Until the clock is set we can't tell, so nothing is left out.
+  auto inWindow = [&](const Game& g) {
+    if (!clockSet || g.state == "in") return true;
+    if (g.state == "pre") return g.start - nowUtc <= SPORTS_WINDOW;
+    return nowUtc - (g.start + typicalLength(g.sport)) <= SPORTS_WINDOW;
   };
 
+  // Every game a watched team plays in the window, once each. Today's board wins over the
+  // hourly day boards (it's fresher); a game that was showing but has dropped off both (ESPN
+  // moved on before the next hourly fetch) is kept while it's still in the window.
   std::vector<Game> result;
-  auto addOnce = [&](const Game& g) {
-    if (tooFarOff(g)) return;
+  auto watched = [&](const Game& g) {
+    for (auto& t : teams) if (g.league == t.league && (g.home.id == t.id || g.away.id == t.id)) return true;
+    return false;
+  };
+  auto add = [&](const Game& g) {
+    if (!watched(g) || !inWindow(g)) return;
     for (auto& r : result) if (r.eventId == g.eventId) return;
     result.push_back(g);
   };
-
-  for (auto& t : teams) {
-    bool found = false;
-    const std::vector<Game>& source = boardOk[t.league] ? boards[t.league] : previous;
-    for (auto& g : source) {
-      if (g.league == t.league && (g.home.id == t.id || g.away.id == t.id)) {
-        addOnce(g);
-        found = true;
-        break;
-      }
-    }
-    if (found) continue;
-
-    String cacheKey = t.league + "/" + t.id;
-    auto it = nextGameCache.find(cacheKey);
-    if (it == nextGameCache.end() || millis() - it->second.fetchedMs > 60 * 60 * 1000) {
-      NextGameCache entry;
-      entry.found = fetchNextGame(t.league, t.id, entry.game);
-      entry.fetchedMs = millis();
-      nextGameCache[cacheKey] = entry;
-      it = nextGameCache.find(cacheKey);
-    }
-    if (it->second.found) addOnce(it->second.game);
+  for (auto& kv : boardOk) {
+    for (auto& g : (kv.second ? boards[kv.first] : previous)) if (g.league == kv.first) add(g);
+    for (auto& g : dayBoards[kv.first].games) add(g);
   }
+  for (auto& g : previous) if (g.state == "post") add(g);  // never a stale live game
+  // Oldest first: recent finals, then live games, then upcoming ones.
+  std::sort(result.begin(), result.end(), [](const Game& a, const Game& b) { return a.start < b.start; });
 
   time_t now = time(nullptr);
   uint32_t next = 5 * 60 * 1000;
@@ -216,7 +245,7 @@ static void dataTask(void*) {
     if (WiFi.status() == WL_CONNECTED) {
       bool force = refreshRequested;
       refreshRequested = false;
-      if (force) nextGameCache.clear();
+      if (force) dayBoards.clear();
 
       lockData();
       bool stocksOn = settings.stocksEnabled && !settings.stocks.empty();

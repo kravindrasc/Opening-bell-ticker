@@ -290,7 +290,7 @@ body.drag-active { user-select: none; -webkit-user-select: none; }
         <div class="seg" id="leagueSeg"></div>
         <input type="text" id="teamSearch" placeholder="Search teams…" autocomplete="off">
         <div class="results" id="teamResults"></div>
-        <p class="hint">A team's next game appears once it's within 7 days.</p>
+        <p class="hint">A game shows from 48 hours before it starts until 48 hours after it ends.</p>
         <div class="field" style="margin-top:8px"><label for="celebrate">Celebrate scores
           <div class="hint">Jumps to the game and flashes the score when your team scores.</div></label>
           <div class="ctl"><label class="switch"><input type="checkbox" id="celebrate"><span></span></label></div></div>
@@ -399,6 +399,7 @@ const LEAGUES = [
   { key: 'college-football', label: 'NCAAF', path: 'football/college-football' },
   { key: 'mlb', label: 'MLB', path: 'baseball/mlb' },
   { key: 'nba', label: 'NBA', path: 'basketball/nba' },
+  { key: 'nhl', label: 'NHL', path: 'hockey/nhl' },
 ];
 const QUICK = [
   { symbol: '^GSPC', label: 'S&P500', name: 'S&P 500' },
@@ -598,27 +599,25 @@ $('stockForm').addEventListener('submit', (e) => {
 });
 
 // ---------- teams ----------
-function gameFor(t) {
-  return status?.games?.find(g => g.league === t.league && (g.away === t.abbr || g.home === t.abbr));
+function gamesFor(t) {
+  return (status?.games || []).filter(g => g.league === t.league && (g.away === t.abbr || g.home === t.abbr));
 }
 function renderTeams() {
   const list = $('teamList'); list.replaceChildren();
   if (!cfg.teams.length) list.append(el('li', { class: 'empty' }, 'No teams yet — pick a league and search below.'));
   cfg.teams.forEach((t, i) => {
-    const g = gameFor(t);
-    let meta = 'No game in the next 7 days';
-    let cls = 'meta';
-    if (g) {
+    // Every game in the window: a recent final, a live game, the next one.
+    const metas = gamesFor(t).map(g => {
       const score = g.state === 'pre' ? '' : ` ${g.awayScore}–${g.homeScore}`;
-      meta = `${g.away} @ ${g.home}${score} · ${g.detail}`;
-      if (g.state === 'in') cls += ' live';
-    } else if (!status) meta = '';
+      return el('div', { class: 'meta' + (g.state === 'in' ? ' live' : '') }, `${g.away} @ ${g.home}${score} · ${g.detail}`);
+    });
+    if (!metas.length) metas.push(el('div', { class: 'meta' }, status ? 'No game within 48 hours' : ''));
     const lg = LEAGUES.find(l => l.key === t.league);
     list.append(el('li', { class: 'row' },
       el('span', { class: 'swatch', style: `background:#${t.color || '888'}` }),
       el('div', { class: 'main' },
         el('div', { class: 'title' }, t.name || t.abbr, ' ', el('span', { class: 'badge' }, lg ? lg.label : t.league)),
-        el('div', { class: cls }, meta)),
+        ...metas),
       iconBtns(cfg.teams, i, renderTeams)));
   });
 }

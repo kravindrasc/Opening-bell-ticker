@@ -1,7 +1,7 @@
 # Opening Bell
 
 Opening Bell is a 64×32 RGB LED ticker that rotates through **stock / index quotes**, the **weather**, the day's **biggest movers**, a **world markets** screen
-(which exchanges are open), a **clock** and **live scores** for your teams (NFL, NCAA football, MLB, NBA). One firmware does both. Each ticker is set up from a
+(which exchanges are open), a **clock** and **live scores** for your teams (NFL, NCAA football, MLB, NBA, NHL). One firmware does both. Each ticker is set up from a
 settings page on its own WiFi network: open `http://ticker.local` on any phone or laptop.
 
 <p align="center"><img src="photos/ticker-front.webp" alt="Opening Bell showing the S&amp;P 500" width="420"></p>
@@ -175,9 +175,10 @@ The page has two parts: **Screens**, one expandable card per kind of screen, and
   ![Biggest movers](mockups/movers-panel.gif)
 - **World markets:** one screen listing six exchanges (JPX, HKEX, SSE, XETRA, LSE, NYSE) with a green dot when open and a red dot when closed. It works from each exchange's hours, lunch breaks and daylight saving time, plus holidays: the NYSE's holiday rules are built in, and every exchange is also checked against Yahoo Finance's market-time feed every 15 minutes, which skips holidays (including lunar-calendar ones in Hong Kong and Shanghai) and knows early closes. Without internet, it falls back to the built-in hours and NYSE holidays. "Only while US markets are closed" hides it during NYSE trading hours.
 - **Games:** pick a league and search for teams. The ticker fetches the team list from ESPN (ESPN blocks browsers from fetching it directly), and to save time, your browser keeps a copy of each league's team list for a week. The college football list is large, so the first search takes a few seconds. The teams you pick are saved on the ticker itself and stay until you remove them, through restarts and firmware updates. "Celebrate scores" and "Only show live games while one is on" are here too.
+  - **Which games show:** every game a watched team plays from **48 hours before it starts until 48 hours after it ends**, so a team can have a recent final, a live game and its next game in the rotation at once (oldest first). ESPN doesn't say when a game ended, so the end is estimated from the start: 3½ hours for football, 3 for baseball, 2½ for basketball and hockey. Teams with no game in that window (off-season, or a week between NFL games) drop out of the rotation until one comes up. On the settings page, each team lists its games in the window.
   - **Celebrate scores:** when a watched team scores, the ticker jumps to that game:
     - **Border:** a dotted border flashes around the edge of the panel, green if your team scored and red if the opponent did. It always runs at full brightness, whatever the brightness setting.
-    - **Football scores and baseball runs:** the scoring team's row also flashes in its team color for 5 seconds. Touchdowns get a faster border.
+    - **Football scores, baseball runs and hockey goals:** the scoring team's row also flashes in its team color for 5 seconds. Touchdowns get a faster border.
     - **Basketball:** only lead changes and the final buzzer get the effect, with a 3-second score blink.
     - **Afterwards** the new score stays yellow while the game holds for at least 10 seconds.
 
@@ -202,7 +203,7 @@ Stock                     Football (live)           Baseball (live)
 └────────────────────┘    └────────────────────┘    └────────────────────┘
 ```
 `☾` = market closed (blue moon), `▌` = team color, `▬` = has the ball, `◆/◇` = runner on / empty base, `●` = outs.
-A team's next game is shown once it's within 7 days, so teams that are out of season drop out of the rotation.
+Hockey shows the period and clock (`P2 8:14`, then `OT`, or `SO` for a shootout) with a stick-and-puck icon.
 Before a game, the screen shows each team's record, the start time (`SUN 4:25P`), and the TV network.
 After it, the screen shows `FINAL` with the losing score dimmed.
 
@@ -241,7 +242,7 @@ src/
   weather.*       Open-Meteo current conditions + forecasts, weather icons and text
   movers.*        biggest movers: Yahoo's gainers / losers / most active lists, large companies only
   holidays.*      which holiday it is (fixed dates and rule-based ones), for the clock
-  sports.cpp      ESPN scoreboard + "next game" lookups — all ESPN parsing lives here
+  sports.cpp      ESPN scoreboards (today's and by date) — all ESPN parsing lives here
   http_util.*     HTTPS GET that streams JSON through a filter (ESPN responses can be >1 MB)
   display.*       drawing helpers over the HUB75 driver (fonts, colors, double buffering)
   screens.*       the stock / weather / clock / markets / game / message layouts
@@ -260,7 +261,7 @@ src/
 - **Stocks:** every 60 s while the market is open, every 30 min while it's closed.
 - **Markets:** Yahoo market-time feed every 15 min (2 min after a failure); the open/closed dots themselves update from the clock on every rotation.
 - **Weather:** every 15 min (2 min after a failure).
-- **Sports:** every 20 s during a live game, 60 s when a game starts within 30 min, otherwise every 5 min.
+- **Sports:** today's scoreboard every 20 s during a live game, 60 s when a game starts within 30 min, otherwise every 5 min. The scoreboards for the 2 days before and after today (recent finals and upcoming games) once an hour.
 
 The fetch task runs on its own core, so slow network calls never freeze the display.
 
@@ -296,7 +297,4 @@ Only the `esp32s3_n16r8` build is published. A MatrixPortal or plain ESP32 ticke
 ## Ideas / next up
 
 - Team logos as tiny bitmaps
-- Weather screen
-- Auto-update from GitHub Releases (devices check for new firmware themselves)
 - Button support on the MatrixPortal (skip / pause / show IP)
-- NHL (one line in `leaguePath()` plus a period label)
