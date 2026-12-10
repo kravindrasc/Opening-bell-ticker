@@ -400,7 +400,7 @@ void setup() {
   displaySetBrightness(settings.brightness);
   curSlide = createCanvas();
   nextSlide = createCanvas();
-  bootStep("TICKER", "connecting...", 0.10f, 0.50f, Colors::Cyan);
+  bootStep(settings.bootMessage, "connecting...", 0.10f, 0.50f, Colors::Cyan);
 
   connectWifi();
   String ip = WiFi.localIP().toString();
@@ -573,10 +573,19 @@ void loop() {
         }
       }
 
-      // Previewing a holiday from the settings page: show the clock now.
+      // Previewing a holiday or picking the clock's color on the settings page: show the
+      // clock now, and redraw it as the color changes.
       Holiday holiday = clockHoliday();
       Card clockCard{false, CLOCK_KEY};
-      if (holidayPreview != Holiday::None && !current.same(clockCard) && !cel.on) {
+      bool colorPicking = clockColorPreviewing();
+      static int32_t drawnClockColor = -1;
+      if (colorPicking && current.same(clockCard) && clockColorPreview != drawnClockColor && phase == Phase::Hold) {
+        drawnClockColor = clockColorPreview;
+        renderCard(current, curSlide);
+        present(curSlide);
+      }
+      if (!colorPicking) drawnClockColor = -1;
+      if ((holidayPreview != Holiday::None || colorPicking) && !current.same(clockCard) && !cel.on) {
         current = clockCard;
         clockAnimT = 0;
         renderCard(current, curSlide);
@@ -665,7 +674,11 @@ void loop() {
       uint32_t holdFor = holdMs;
       if (current.isGame && liveOnly) holdFor = max(holdFor, LIVE_HOLD_MS);  // live games: no need to rush
       if (celebrating) holdFor = max(holdFor, CELEBRATION_HOLD_MS);
-      if (holidayPreview != Holiday::None && current.same(clockCard)) holdFor = UINT32_MAX;  // previewing: stay put
+      if ((holidayPreview != Holiday::None || colorPicking) && current.same(clockCard)) holdFor = UINT32_MAX;  // previewing: stay put
+      // A color pick that just lapsed: give the clock a normal turn from now.
+      static bool wasPicking = false;
+      if (wasPicking && !colorPicking) phaseStart = now;
+      wasPicking = colorPicking;
       if (current.same(moversCard) && moversLap > 0) {
         // Whole laps, so the tape leaves where it started: at least one, and at least the hold time.
         uint32_t lapMs = (uint32_t)moversLap * 1000 / speed;

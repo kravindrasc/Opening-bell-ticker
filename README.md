@@ -150,7 +150,7 @@ The page has two parts: **Screens**, one expandable card per kind of screen, and
 
 **Screens.** Each card has an on/off switch and a one-line summary; tap it to open its settings. Drag a card by its grip (or focus the grip and use the arrow keys) to change the order the screens appear in on the ticker. The default order is Clock, Weather, Stocks, Biggest movers, World markets, Games. The order is saved with the Save button.
 
-- **Clock:** the local time (12-hour, big digits) and the date, once per rotation. It updates while it's on screen when the minute changes. On holidays it dresses up (see *Holiday clocks* below); **Preview a holiday** shows any of them on the ticker right away.
+- **Clock:** the local time (12-hour, big digits) and the date, once per rotation. It updates while it's on screen when the minute changes. On holidays it dresses up (see *Holiday clocks* below). **Custom color** (off by default): when it's on, a small swatch appears beside the switch; tap it to open a color wheel in a little pop-up (tap outside it or press Escape to close). The time uses it, and the date and AM/PM use a dimmer shade of it. Off, the clock is the usual white time and gray date, and the color you picked is remembered for next time. While you drag, the ticker jumps to the clock and shows it in that color; it's saved when you let go, and **White** goes back to white. Holidays keep their own colors.
 - **Stocks & indices:** add any Yahoo Finance symbol (`AAPL`, `SPY`, `^GSPC`, `BTC-USD`), set a short label for the panel, and reorder. Live prices show next to each symbol. The optional Finnhub API key (a backup stock source) is here too.
   - **Show the dollar change too** (off by default): partway through each stock's turn on screen, the change slides over from the percentage to the dollar change (points for an index such as `^GSPC`). The slide stays inside the space the numbers already take up: the percentage leaves at its left edge and the dollar change comes in at its right. The slide is timed from the screen's rotation time, so it never runs while the screens themselves are scrolling:
 
@@ -187,7 +187,8 @@ The page has two parts: **Screens**, one expandable card per kind of screen, and
 - **Brightness:** the panel follows the slider as you drag and saves when you let go.
 - **Night mode:** dim or switch the panel off between two hours.
 - **Rotation:** how long each screen pauses, whether screens scroll to the next one (marquee) or switch instantly, scroll speed, and bold text.
-- **Device:** time zone, device name (changes the `.local` address), restart, change WiFi network.
+- **Device:** time zone, device name (changes the `.local` address), startup message, restart, change WiFi network.
+  - **Startup message:** the first line on the panel while the ticker starts up, `TICKER` unless you change it. Handy for a gift: put the recipient's name there, and change it any time later. Up to 15 characters; 10 or fewer show in the larger font. Leaving it blank goes back to `TICKER`.
 - **Firmware:** automatic updates from GitHub (on by default), **Check now**, or upload a `firmware.bin` yourself. See *Updating gifted devices* below.
 - **Opening Bell on GitHub:** the project's description, latest release (and whether this ticker runs it), recent changes, and links to the repository, release notes and issues. Your browser reads these from GitHub's public API.
 
@@ -216,13 +217,15 @@ After it, the screen shows `FINAL` with the losing score dimmed.
 | Holiday | Look | Animation |
 |---|---|---|
 | New Year's Day | white time, confetti, "HAPPY NEW YEAR" in gold | fireworks burst, confetti falls, the words shimmer gold/orange |
-| St Patrick's Day | green time, shamrocks, green dotted edges | gold sparkles, shamrocks bob |
-| Easter | pastel digits, two painted eggs, pastel dots | the eggs hop, the dots cycle |
-| Mother's Day | pink dotted border, "MOTHER'S DAY" in pink | the border marches, hearts float up |
-| Father's Day | blue dotted border, "FATHER'S DAY" in blue | the border marches |
-| July 4 | red/white/blue digits and border, two flags | the border marches, the flags wave |
-| Thanksgiving | orange time, turkeys, autumn-leaf dots | leaves fall, the tail feathers flutter |
-| Christmas | red/green digits, trees, strings of lights | the lights chase and twinkle, the stars twinkle |
+| St Patrick's Day | green time, shamrocks | the shamrocks bob |
+| Easter | pastel digits, two painted eggs | the eggs hop |
+| Mother's Day | "MOTHER'S DAY" in pink | hearts float up |
+| Father's Day | "FATHER'S DAY" in blue | none |
+| July 4 | red/white/blue digits, two flags | red, blue and white fireworks burst, the flags wave |
+| Thanksgiving | orange time, turkeys | leaves fall, the tail feathers flutter |
+| Christmas | red/green digits, trees | the stars twinkle |
+
+Only New Year's has decorations around the edge of the panel (its confetti).
 
 Holidays that move are worked out each year from their rules: Easter with the Gregorian Easter calculation, Mother's Day on the 2nd Sunday of May, Father's Day on the 3rd Sunday of June, and Thanksgiving on the 4th Thursday of November. The designs are in `screens.cpp`; the dates are in `holidays.cpp`.
 

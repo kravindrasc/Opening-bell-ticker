@@ -78,6 +78,24 @@ input:focus, select:focus { outline: 2px solid var(--accent); outline-offset: -1
 .field > label { flex: 1; }
 .field .ctl { flex: none; width: 50%; max-width: 220px; display: flex; align-items: center; gap: 8px; justify-content: flex-end; }
 .field .ctl:has(> .switch:only-child) { width: auto; }  /* a lone switch needs no more room */
+/* Clock color: a hue/saturation wheel (hue around the edge, white in the middle). */
+/* Clock color: a swatch that opens a small toggletip with a hue/saturation wheel
+   (hue around the edge, white in the middle). */
+.colorctl { position: relative; }
+.swatch-btn { width: 30px; height: 30px; padding: 0; border-radius: 8px; border: 2px solid var(--card);
+  box-shadow: 0 0 0 1px var(--line), 0 1px 3px rgba(0,0,0,.25); cursor: pointer; }
+.swatch-btn[hidden], .pop[hidden] { display: none; }
+.pop { position: fixed; z-index: 50; width: 188px; padding: 12px;
+  background: var(--card); border: 1px solid var(--line); border-radius: 12px; box-shadow: 0 8px 24px rgba(0,0,0,.18); }
+.pop::before { content: ""; position: absolute; top: -7px; left: var(--arrow, 50%); margin-left: -6px; width: 12px; height: 12px; transform: rotate(45deg);
+  background: var(--card); border-left: 1px solid var(--line); border-top: 1px solid var(--line); }
+.wheel { position: relative; width: 160px; height: 160px; margin: 2px auto 10px; border-radius: 50%; touch-action: none; cursor: crosshair;
+  background: radial-gradient(circle closest-side, #fff, rgba(255,255,255,0)), conic-gradient(red, yellow, lime, cyan, blue, magenta, red); }
+.wheel i { position: absolute; width: 18px; height: 18px; margin: -9px 0 0 -9px; border-radius: 50%; pointer-events: none;
+  border: 3px solid #fff; box-shadow: 0 0 0 1px rgba(0,0,0,.45), 0 1px 4px rgba(0,0,0,.4); }
+.pop .row2 { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.pop code { font-size: 13px; color: var(--muted); }
+.pop .btn { padding: 6px 10px; font-size: 13px; }
 input[type=range] { width: 100%; accent-color: var(--accent); }
 .val { font-variant-numeric: tabular-nums; color: var(--muted); font-size: 13px; min-width: 34px; text-align: right; }
 .switch { position: relative; width: 44px; height: 26px; flex: none; }
@@ -160,19 +178,16 @@ body.drag-active { user-select: none; -webkit-user-select: none; }
       <div class="screen-body" hidden>
         <p class="hint" style="margin-top:0">The time (12-hour) and date, once per rotation. It updates while it's on screen. Uses the time zone under Settings.</p>
         <p class="hint">On holidays the clock dresses up: New Year's Day, St Patrick's Day, Easter, Mother's Day, Father's Day, July 4, Thanksgiving and Christmas. <span id="holidayToday"></span></p>
-        <div class="field"><label for="holidayPreview">Preview a holiday
-          <div class="hint">Shows it on the ticker now. Not saved; set back to Off when you're done.</div></label>
-          <div class="ctl"><select id="holidayPreview">
-            <option value="none">Off</option>
-            <option value="newyear">New Year's Day</option>
-            <option value="stpatrick">St Patrick's Day</option>
-            <option value="easter">Easter</option>
-            <option value="mothers">Mother's Day</option>
-            <option value="fathers">Father's Day</option>
-            <option value="july4">July 4</option>
-            <option value="thanksgiving">Thanksgiving</option>
-            <option value="christmas">Christmas</option>
-          </select></div></div>
+        <div class="field"><label for="clockColorOn">Custom color
+          <div class="hint">Off: the usual white time and gray date. On: tap the swatch to pick a color for the time; the date and AM/PM get a dimmer shade of it. While you drag on the wheel the ticker shows the clock in that color; it's saved when you let go. Holidays keep their own colors.</div></label>
+          <div class="ctl colorctl">
+            <button class="swatch-btn" id="clockSwatch" type="button" aria-label="Pick the clock color" aria-expanded="false" aria-controls="clockPop" hidden></button>
+            <label class="switch"><input type="checkbox" id="clockColorOn"><span></span></label>
+            <div class="pop" id="clockPop" role="dialog" aria-label="Clock color" hidden>
+              <div class="wheel" id="clockWheel" role="slider" aria-label="Clock text color" tabindex="0"><i id="clockWheelDot"></i></div>
+              <div class="row2"><code id="clockHex">#FFFFFF</code><button class="btn" id="clockColorReset" type="button">White</button></div>
+            </div>
+          </div></div>
       </div>
     </section>
 
@@ -349,6 +364,9 @@ body.drag-active { user-select: none; -webkit-user-select: none; }
       <div class="field"><label for="hostname">Device name
         <div class="hint">Settings page address: http://<b id="hostPreview">ticker</b>.local</div></label>
         <div class="ctl"><input type="text" id="hostname" autocapitalize="none" spellcheck="false"></div></div>
+      <div class="field"><label for="bootMessage">Startup message
+        <div class="hint">Shown on the panel while the ticker starts up, like the name of who it's for. Up to 15 characters; 10 or fewer show in larger letters.</div></label>
+        <div class="ctl"><input type="text" id="bootMessage" maxlength="15" placeholder="TICKER" spellcheck="false"></div></div>
       <div class="actions">
         <button class="btn" id="restartBtn" type="button">Restart</button>
         <button class="btn danger" id="wifiBtn" type="button">Change WiFi network</button>
@@ -467,7 +485,7 @@ const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
 function renderSummaries() {
   if (!cfg) return;
   const zone = ZONES.find(([v]) => v === cfg.tz)?.[1] || cfg.tz;
-  $('clockSummary').textContent = `12-hour · ${zone}`;
+  $('clockSummary').textContent = `12-hour · ${zone}` + (cfg.clockColorOn ? ' · custom color' : '');
   $('stocksSummary').textContent = (cfg.stocks.length ? plural(cfg.stocks.length, 'symbol', 'symbols') : 'No symbols yet') +
     (cfg.sparkline ? ' · sparklines' : '') + (cfg.changeSwap ? ' · % and $' : '');
   const extras = [cfg.weatherHours && 'next hours', cfg.weatherDays && '3-day'].filter(Boolean);
@@ -750,6 +768,9 @@ $('scrollSpeed').addEventListener('input', () => {
 bindNumber('nightBrightness', 'nightBrightnessVal');
 ['nightStart', 'nightEnd', 'boldText'].forEach(id => $(id).addEventListener('change', () => { cfg[id] = Number($(id).value); dirty(); }));
 $('tz').addEventListener('change', () => { cfg.tz = $('tz').value; dirty(); });
+$('bootMessage').addEventListener('input', () => {
+  cfg.bootMessage = $('bootMessage').value.replace(/[^\x20-\x7e]/g, '').slice(0, 15); dirty();
+});
 $('hostname').addEventListener('input', () => {
   cfg.hostname = $('hostname').value.toLowerCase().replace(/[^a-z0-9-]/g, '');
   $('hostPreview').textContent = cfg.hostname || 'ticker'; dirty();
@@ -798,6 +819,11 @@ function fillForm() {
   if (![...$('tz').options].some(o => o.value === cfg.tz)) $('tz').append(new Option(cfg.tz, cfg.tz));
   $('tz').value = cfg.tz;
   $('hostname').value = cfg.hostname;
+  $('bootMessage').value = cfg.bootMessage || '';
+  showClockColor(cfg.clockColor || '#FFFFFF');
+  $('clockColorOn').checked = !!cfg.clockColorOn;
+  $('clockSwatch').hidden = !cfg.clockColorOn;
+  openClockPop(false);
   $('hostPreview').textContent = cfg.hostname;
   $('finnhubKey').value = '';
   $('finnhubKey').placeholder = cfg.hasFinnhubKey ? 'Saved — type to replace' : 'Not set';
@@ -849,17 +875,99 @@ $('fwBtn').addEventListener('click', () => {
   xhr.open('POST', '/update'); xhr.send(fd);
 });
 
-// ---------- holidays ----------
-$('holidayPreview').addEventListener('change', async (e) => {
+// ---------- clock color ----------
+// Hue goes around the wheel (red at the top, clockwise), saturation from white in the middle
+// to full at the edge. Brightness stays full: the Brightness setting dims the whole panel.
+const hex2 = (n) => n.toString(16).padStart(2, '0');
+function hsvToHex(h, s) {
+  const f = (n) => { const k = (n + h / 60) % 6; return 1 - s * Math.max(0, Math.min(k, 4 - k, 1)); };
+  return '#' + [f(5), f(3), f(1)].map(v => hex2(Math.round(v * 255))).join('').toUpperCase();
+}
+function hexToHs(hex) {
+  const n = parseInt(hex.slice(1), 16), r = (n >> 16 & 255) / 255, g = (n >> 8 & 255) / 255, b = (n & 255) / 255;
+  const max = Math.max(r, g, b), d = max - Math.min(r, g, b);
+  let h = 0;
+  if (d) h = max === r ? ((g - b) / d) % 6 : max === g ? (b - r) / d + 2 : (r - g) / d + 4;
+  return { h: (h * 60 + 360) % 360, s: max ? d / max : 0 };
+}
+function showClockColor(hex) {
+  const { h, s } = hexToHs(hex), c = 80, r = c - 9;  // wheel radius 80px; keep the marker inside it
+  const a = h * Math.PI / 180;
+  $('clockWheelDot').style.left = (c + Math.sin(a) * s * r) + 'px';
+  $('clockWheelDot').style.top = (c - Math.cos(a) * s * r) + 'px';
+  $('clockWheelDot').style.background = hex;
+  $('clockSwatch').style.background = hex;
+  $('clockHex').textContent = hex;
+}
+let wheelDrag = false, wheelHex = '#FFFFFF', wheelTimer = 0;
+function wheelPick(e) {
+  const box = $('clockWheel').getBoundingClientRect();
+  const dx = e.clientX - box.left - box.width / 2, dy = e.clientY - box.top - box.height / 2;
+  const h = (Math.atan2(dx, -dy) * 180 / Math.PI + 360) % 360;
+  const s = Math.min(1, Math.hypot(dx, dy) / (box.width / 2));
+  wheelHex = hsvToHex(h, s);
+  showClockColor(wheelHex);
+  clearTimeout(wheelTimer);  // the panel follows, a few times a second at most
+  wheelTimer = setTimeout(() => api('/api/clock-color', { color: wheelHex }).catch(() => {}), 80);
+}
+async function saveClockColor(hex) {
+  clearTimeout(wheelTimer);
   try {
-    await api('/api/holiday-preview', { name: e.target.value });
-    toast(e.target.value === 'none' ? 'Holiday preview off' : 'Showing it on the ticker');
+    await api('/api/clock-color', { color: hex, save: true });
+    cfg.clockColor = hex;
+    saved.clockColor = hex;  // already saved, so it doesn't count as an unsaved change
+    dirty(); renderSummaries();
   } catch { toast('Couldn\'t reach the ticker'); }
+}
+$('clockWheel').addEventListener('pointerdown', (e) => {
+  wheelDrag = true; $('clockWheel').setPointerCapture(e.pointerId); wheelPick(e);
 });
+$('clockWheel').addEventListener('pointermove', (e) => { if (wheelDrag) wheelPick(e); });
+const wheelUp = () => { if (!wheelDrag) return; wheelDrag = false; saveClockColor(wheelHex); };
+$('clockWheel').addEventListener('pointerup', wheelUp);
+$('clockWheel').addEventListener('pointercancel', wheelUp);
+// The toggletip: the swatch opens and closes it; a tap outside it or Escape closes it.
+// It's fixed to the window (the cards clip anything that overflows them), placed under the
+// swatch and kept on screen, with its arrow pointing at the swatch.
+function openClockPop(open) {
+  const pop = $('clockPop');
+  pop.hidden = !open;
+  $('clockSwatch').setAttribute('aria-expanded', open);
+  if (!open) return;
+  const sw = $('clockSwatch').getBoundingClientRect(), w = pop.offsetWidth;
+  const mid = sw.left + sw.width / 2;
+  const left = Math.max(8, Math.min(mid - w / 2, innerWidth - w - 8));
+  pop.style.left = left + 'px';
+  pop.style.top = (sw.bottom + 10) + 'px';
+  pop.style.setProperty('--arrow', (mid - left) + 'px');
+}
+addEventListener('scroll', () => { if (!$('clockPop').hidden && !wheelDrag) openClockPop(false); }, { passive: true });
+addEventListener('resize', () => openClockPop(false));
+$('clockSwatch').addEventListener('click', () => openClockPop($('clockPop').hidden));
+document.addEventListener('pointerdown', (e) => {
+  if (!$('clockPop').hidden && !$('clockPop').contains(e.target) && e.target !== $('clockSwatch')) openClockPop(false);
+});
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape' && !$('clockPop').hidden) { openClockPop(false); $('clockSwatch').focus(); }
+});
+$('clockColorOn').addEventListener('change', async (e) => {
+  const on = e.target.checked;
+  $('clockSwatch').hidden = !on;
+  openClockPop(false);
+  try {
+    await api('/api/clock-color', { enabled: on });  // saved right away, like the color itself
+    cfg.clockColorOn = on;
+    saved.clockColorOn = on;
+    dirty(); renderSummaries();
+  } catch { e.target.checked = !on; $('clockSwatch').hidden = on; toast('Couldn\'t reach the ticker'); }
+});
+$('clockColorReset').addEventListener('click', () => { showClockColor('#FFFFFF'); saveClockColor('#FFFFFF'); });
+
+// ---------- holidays ----------
 function renderHoliday() {
   const names = { newyear: "New Year's Day", stpatrick: "St Patrick's Day", easter: 'Easter', mothers: "Mother's Day",
     fathers: "Father's Day", july4: 'July 4', thanksgiving: 'Thanksgiving', christmas: 'Christmas' };
-  $('holidayToday').textContent = status?.holiday && status.holiday !== 'none' && !status.holidayPreview
+  $('holidayToday').textContent = status?.holiday && status.holiday !== 'none'
     ? `Today: ${names[status.holiday]}!` : '';
 }
 

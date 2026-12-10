@@ -177,8 +177,8 @@ int stockSwapDistance(const StockQuote& q) { return changeRow(q).field + SWAP_GA
 struct RGB { uint8_t r, g, b; };
 static const RGB C_WHITE{255, 255, 255}, C_RED{255, 30, 30}, C_BLUE{40, 90, 255}, C_GREEN{0, 200, 60},
     C_GOLD{255, 190, 40}, C_ORANGE{255, 120, 20}, C_BROWN{140, 70, 20}, C_YEL{255, 220, 0},
-    C_PINK{255, 90, 170}, C_LPINK{255, 160, 210}, C_LILAC{170, 120, 255}, C_MINT{80, 230, 160},
-    C_SKY{80, 180, 255}, C_BUTTER{255, 230, 90}, C_DAD{40, 110, 255}, C_LDAD{130, 180, 255};
+    C_PINK{255, 90, 170}, C_LILAC{170, 120, 255}, C_MINT{80, 230, 160},
+    C_SKY{80, 180, 255}, C_BUTTER{255, 230, 90}, C_DAD{40, 110, 255};
 
 static uint16_t col(RGB c) { return rgb(c.r, c.g, c.b); }
 static RGB dimRGB(RGB c, float f) {
@@ -202,24 +202,6 @@ static void blit(int x, int y, const char* const* rows, int n, F color) {
       RGB c;
       if (color(rows[r][i], c)) px(x + i, y + r, c);
     }
-}
-
-// A small repeatable random sequence (the same seed draws the same sparkles).
-struct Rand {
-  uint32_t s;
-  explicit Rand(uint32_t seed) : s(seed * 2654435761u + 12345) {}
-  uint32_t next() { s = s * 1664525u + 1013904223u; return s >> 8; }
-  float unit() { return (next() & 0xFFFF) / 65536.0f; }
-};
-
-// The dotted border every 2px around the edge, clockwise from the top-left corner.
-template <class F>
-static void borderDots(F each) {
-  int k = 0;
-  for (int x = 0; x < 64; x += 2) each(k++, x, 0);
-  for (int y = 2; y < 32; y += 2) each(k++, 63, y);
-  for (int x = 62; x >= 0; x -= 2) each(k++, x, 31);
-  for (int y = 30; y > 0; y -= 2) each(k++, 0, y);
 }
 
 static const char* const FLAG[] = {"BBBRRRR", "BBBWWWW", "BBBRRRR", "WWWWWWW", "RRRRRRR"};
@@ -266,44 +248,34 @@ static bool turkeyColor(char ch, RGB& c) {
 }
 
 // Decorations behind the time.
+// Fireworks behind the time: three bursts that open out and fade, one after another.
+static void fireworks(float t, const RGB colors[3]) {
+  struct { int x, y; float t0; } bursts[] = {{12, 8, 0}, {50, 9, 0.35f}, {31, 6, 0.8f}};
+  for (int i = 0; i < 3; i++) {
+    float p = (t - bursts[i].t0) / 0.9f;
+    if (p < 0 || p > 1) continue;
+    float r = 1 + p * 8;
+    RGB c = dimRGB(colors[i], 0.9f * (1 - p));
+    for (int a = 0; a < 12; a++) {
+      float ang = a * PI / 6;
+      for (float k : {r - 1.5f, r}) px(iround(bursts[i].x + cosf(ang) * k), iround(bursts[i].y + sinf(ang) * k), c);
+    }
+  }
+}
+
+// Behind the time. No borders or edge decorations: only New Year's has anything around
+// the edge (its confetti, in holidayFront).
 static void holidayBack(Holiday h, bool anim, float t) {
   switch (h) {
     case Holiday::NewYear:
-      if (anim) {  // three fireworks burst and fade
-        struct { int x, y; RGB c; float t0; } bursts[] = {{12, 8, C_RED, 0}, {50, 9, C_BLUE, 0.35f}, {31, 6, C_GREEN, 0.8f}};
-        for (auto& b : bursts) {
-          float p = (t - b.t0) / 0.9f;
-          if (p < 0 || p > 1) continue;
-          float r = 1 + p * 8;
-          RGB c = dimRGB(b.c, 0.9f * (1 - p));
-          for (int a = 0; a < 12; a++) {
-            float ang = a * PI / 6;
-            for (float k : {r - 1.5f, r}) px(iround(b.x + cosf(ang) * k), iround(b.y + sinf(ang) * k), c);
-          }
-        }
-      }
+      if (anim) { const RGB c[3] = {C_RED, C_BLUE, C_GREEN}; fireworks(t, c); }
       break;
-    case Holiday::July4: {
-      const RGB cols[3] = {C_RED, C_WHITE, C_BLUE};
-      int shift = anim ? (int)(t * 12) : 0;
-      borderDots([&](int k, int x, int y) { px(x, y, cols[(k + shift) % 3]); });
+    case Holiday::July4:
+      if (anim) { const RGB c[3] = {C_RED, C_BLUE, C_WHITE}; fireworks(t, c); }
       break;
-    }
-    case Holiday::StPatrick: {
-      RGB d = dimRGB(C_GREEN, 0.6f);
-      for (int x = 0; x < 64; x += 2) { px(x, 0, d); px(x + 1, 31, d); }
-      if (anim) {  // gold sparkles along the edges
-        Rand rnd((uint32_t)(t * 10) + 1);
-        for (int i = 0; i < 6; i++) {
-          uint32_t n = rnd.next() % 64;
-          px((n % 32) * 2, n < 32 ? 0 : 31, C_GOLD);
-        }
-      }
-      break;
-    }
-    case Holiday::Thanksgiving: {
-      const RGB leaves[4] = {C_RED, C_ORANGE, C_YEL, C_BROWN};
+    case Holiday::Thanksgiving:
       if (anim) {  // leaves drift down
+        const RGB leaves[4] = {C_RED, C_ORANGE, C_YEL, C_BROWN};
         const struct { int x; float t0; } fall[] = {{5, 0}, {18, .3f}, {31, .1f}, {44, .45f}, {57, .2f}, {12, .7f}, {38, .8f}, {51, .6f}};
         for (int i = 0; i < 8; i++) {
           float p = (t - fall[i].t0) / 1.3f;
@@ -314,48 +286,18 @@ static void holidayBack(Holiday h, bool anim, float t) {
           px(x + 1, y, dimRGB(c, 0.6f));
         }
       }
-      for (int i = 0, x = 1; x < 64; i++, x += 4) { px(x, 0, leaves[i % 4]); px(63 - x, 31, leaves[(i + 2) % 4]); }
       break;
-    }
-    case Holiday::Christmas: {
-      const RGB bulbs[4] = {C_RED, C_GREEN, C_BLUE, C_YEL};
-      for (int x = 0; x < 64; x++) { px(x, 0, {20, 45, 20}); px(x, 31, {20, 45, 20}); }
-      int shift = anim ? (int)(t * 6) : 0;
-      Rand rnd(anim ? (uint32_t)(t * 12) + 1 : 0);
-      for (int i = 0, x = 1; x < 64; i++, x += 4) {
-        for (int side = 0; side < 2; side++) {
-          RGB c = bulbs[(i + side * 2 + shift) % 4];
-          if (anim && rnd.unit() < 0.25f) c = dimRGB(c, 0.25f);
-          if (side == 0) px(x, 1, c); else px(x + 2, 30, c);
-        }
-      }
-      break;
-    }
-    case Holiday::Easter: {
-      const RGB pastels[5] = {C_PINK, C_BUTTER, C_MINT, C_SKY, C_LILAC};
-      int shift = anim ? (int)(t * 8) : 0;
-      for (int k = 0, x = 0; x < 64; k++, x += 3) {
-        px(x, 0, pastels[(k + shift) % 5]);
-        px(63 - x, 31, pastels[(k + 2 + shift) % 5]);
-      }
-      break;
-    }
     case Holiday::Mothers:
-    case Holiday::Fathers: {
-      RGB main = h == Holiday::Mothers ? C_PINK : C_DAD, soft = h == Holiday::Mothers ? C_LPINK : C_LDAD;
-      int shift = anim ? (int)(t * 14) : 0;
-      borderDots([&](int k, int x, int y) { px(x, y, (k + shift) % 3 ? main : soft); });
-      if (anim && h == Holiday::Mothers) {  // little hearts float up and fade
+      if (anim) {  // little hearts float up and fade
         const struct { int x; float t0; } hearts[] = {{8, 0}, {20, .4f}, {44, .2f}, {56, .6f}, {32, .9f}};
         for (auto& hh : hearts) {
           float p = (t - hh.t0) / 1.1f;
           if (p < 0 || p > 1) continue;
-          RGB c = dimRGB(main, 1 - p * 0.7f);
+          RGB c = dimRGB(C_PINK, 1 - p * 0.7f);
           blit(hh.x, iround(29 - p * 26), HEART, 4, [&](char ch, RGB& o) { o = c; return ch == '#'; });
         }
       }
       break;
-    }
     default: break;
   }
 }
@@ -430,6 +372,19 @@ static void holidayFront(Holiday h, bool anim, float t) {
   }
 }
 
+volatile int32_t clockColorPreview = -1;
+volatile uint32_t clockColorPreviewMs = 0;
+bool clockColorPreviewing() {
+  return clockColorPreview >= 0 && millis() - clockColorPreviewMs < CLOCK_COLOR_PREVIEW_MS;
+}
+
+// The clock's own color (white unless "Custom color" is on; or the one being picked), and the dimmer shade for the
+// date and AM/PM: 59% of it, so the default white gives the usual gray (150, 150, 150).
+static uint16_t clockInk(float shade = 1) {
+  uint32_t c = clockColorPreviewing() ? (uint32_t)clockColorPreview : settings.clockColorOn ? settings.clockColor : 0xFFFFFF;
+  return rgb(((c >> 16) & 0xFF) * shade, ((c >> 8) & 0xFF) * shade, (c & 0xFF) * shade);
+}
+
 // The time's color, per character (':' counts).
 static uint16_t timeColor(Holiday h, int k) {
   switch (h) {
@@ -438,6 +393,7 @@ static uint16_t timeColor(Holiday h, int k) {
     case Holiday::Thanksgiving: return col(C_ORANGE);
     case Holiday::Christmas: return col(k == 1 || k % 2 ? C_GREEN : C_RED);
     case Holiday::Easter: { const RGB c[4] = {C_PINK, C_LILAC, C_SKY, C_MINT}; return col(c[k % 4]); }
+    case Holiday::None: return clockInk();
     default: return Colors::White;
   }
 }
@@ -479,7 +435,7 @@ void drawClock(float animT) {
   // Widest case "12:59 PM" is exactly 60px: 50 for the time, a 3px gap, 7 for AM/PM.
   int total = bigTextWidth(hm) + 3 + textWidth(ampm, Font::Tiny);
   int end = bigText(LEFT + (WIDTH - total) / 2, 3, hm, colors) - 2;  // bigText adds a 2px gap
-  text(end + 3, 3, ampm, Colors::Gray, Font::Tiny);
+  text(end + 3, 3, ampm, h == Holiday::None ? clockInk(0.59f) : Colors::Gray, Font::Tiny);
 
   if (h == Holiday::None) {
     char date[16];
@@ -488,12 +444,12 @@ void drawClock(float animT) {
     d.replace(" 0", " ");  // drop the leading zero on the day
     d.toUpperCase();
     Font df = fitting(d, WIDTH, labelFont());
-    textCenter(22, d, Colors::Gray, df);
+    textCenter(22, d, clockInk(0.59f), df);
   } else if (h == Holiday::NewYear || h == Holiday::Mothers || h == Holiday::Fathers) {
     // A message in place of the date.
     String msg = h == Holiday::NewYear ? "HAPPY NEW YEAR" : h == Holiday::Mothers ? "MOTHER'S DAY" : "FATHER'S DAY";
     int x = (PANEL_W - textWidth(msg, Font::Tiny)) / 2;
-    for (size_t i = 0; i < msg.length(); i++, x += 4) {
+    for (size_t i = 0; i < msg.length(); x += textWidth(String(msg[i]), Font::Tiny) + 1, i++) {
       RGB c = h == Holiday::Mothers ? C_PINK : h == Holiday::Fathers ? C_DAD : C_GOLD;
       if (h == Holiday::NewYear && anim) {
         // A gold shimmer: a pale band sweeps across twice over a gold/orange base.

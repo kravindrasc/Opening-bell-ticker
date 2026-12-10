@@ -27,6 +27,8 @@ struct Settings {
   bool changeSwap = false;       // stock screens: the change slides from the percentage to the dollar amount
   bool sportsEnabled = true;
   bool clockEnabled = true;      // clock screen, once per rotation
+  bool clockColorOn = false;       // "Custom color": off = the usual white clock
+  uint32_t clockColor = 0xFFFFFF;  // the clock's time (0xRRGGBB); the date and AM/PM are a dimmer shade
   bool marketsEnabled = true;    // world markets open/closed screen, once per rotation
   bool marketsWhenUsClosed = true;  // ...but only while the NYSE is closed (overnight / weekends)
   // Biggest movers: the US session's largest moves among big companies, as a moving tape.
@@ -59,6 +61,7 @@ struct Settings {
 
   String tz = "EST5EDT,M3.2.0,M11.1.0";  // POSIX timezone string
   String hostname = "ticker";            // reachable at http://ticker.local
+  String bootMessage = "TICKER";         // the first line on the panel while it starts up (up to 15 characters)
   String finnhubKey;                     // optional fallback stock source
   bool autoUpdate = true;                // install new GitHub releases automatically (see ota.h)
 };

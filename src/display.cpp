@@ -218,10 +218,25 @@ uint16_t teamColor(const String& hex, const String& altHex) {
 
 static void setFont(Font f) { canvas->setFont(f == Font::Tiny ? &TomThumb : nullptr); }
 
+// TomThumb isn't fixed-width: most characters advance 4px, but '1' takes 3 and '.', ':',
+// 'i' and space take 2. Widths come from the font itself so tiny text centers properly.
+static const GFXglyph& tinyGlyph(char ch) {
+  uint8_t c = (uint8_t)ch;
+  if (c < TomThumb.first || c > TomThumb.last) c = '?';
+  return TomThumb.glyph[c - TomThumb.first];
+}
+static int tinyAdvance(char ch) { return tinyGlyph(ch).xAdvance; }
+static int tinyInk(char ch) {  // the columns its pixels reach, from where it's drawn
+  const GFXglyph& g = tinyGlyph(ch);
+  return max(1, g.xOffset + g.width);
+}
+
 int textWidth(const String& s, Font f) {
   if (f == Font::Bold) return s.length() * 7 - (s.length() ? 1 : 0);
   if (f == Font::Normal) return s.length() * 6 - (s.length() ? 1 : 0);
-  return s.length() * 4 - (s.length() ? 1 : 0);
+  int w = 0;
+  for (size_t i = 0; i < s.length(); i++) w += tinyAdvance(s[i]);
+  return s.length() ? w - (tinyAdvance(s[s.length() - 1]) - tinyInk(s[s.length() - 1])) : 0;
 }
 
 void text(int x, int y, const String& s, uint16_t color, Font f) {
@@ -316,7 +331,7 @@ void moon(int x, int y, uint16_t c) {
 // Each font's character cell: advance, glyph width and height (from the text's top row).
 static int runAdvance(uint8_t font, char ch) {
   switch (font) {
-    case RF_Tiny: return 4;
+    case RF_Tiny: return tinyAdvance(ch);
     case RF_Bold: return 7;
     case RF_Big: return ch == ':' ? 4 : 12;
     default: return 6;
@@ -324,7 +339,7 @@ static int runAdvance(uint8_t font, char ch) {
 }
 static int runCellWidth(uint8_t font, char ch) {
   switch (font) {
-    case RF_Tiny: return 3;
+    case RF_Tiny: return tinyInk(ch);
     case RF_Bold: return 6;
     case RF_Big: return ch == ':' ? 2 : 10;
     default: return 5;

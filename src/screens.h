@@ -40,3 +40,10 @@ void drawGame(const Game& g, const GameHighlight& hl = GameHighlight());
 void drawBootScreen(const String& l1, const String& l2, float progress, uint16_t color);
 // Up to three centered lines, for boot / setup / status messages.
 void drawMessage(const String& l1, const String& l2 = "", const String& l3 = "", uint16_t color = 0xFFFF);
+
+// The clock's color while it's being picked on the settings page (the panel shows the clock
+// in it right away); -1 = none. It lapses CLOCK_COLOR_PREVIEW_MS after the last change.
+extern volatile int32_t clockColorPreview;
+extern volatile uint32_t clockColorPreviewMs;
+static const uint32_t CLOCK_COLOR_PREVIEW_MS = 15000;
+bool clockColorPreviewing();

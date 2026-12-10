@@ -77,6 +77,7 @@ static void handlePostConfig() {
   setenv("TZ", tz.c_str(), 1);
   tzset();
   previewBrightness = -1;
+  clockColorPreview = -1;  // a saved color ends the preview
   requestRefresh();
   handleGetConfig();
 }
@@ -322,6 +323,42 @@ void webBegin() {
   server.on("/api/teams", HTTP_GET, handleTeams);
   server.on("/api/update-check", HTTP_POST, [] {
     otaRequestCheck();
+    server.send(200, "application/json", "{\"ok\":true}");
+  });
+  // Shows the clock in a color while it's being picked ({"color":"#RRGGBB"}; "none" = stop).
+  // With "save": true it's stored instead (and the preview ends), without refetching any data.
+  // {"enabled": true/false} turns "Custom color" on or off (saved).
+  server.on("/api/clock-color", HTTP_POST, [] {
+    JsonDocument in;
+    deserializeJson(in, server.arg("plain"));
+    if (in["enabled"].is<bool>()) {
+      lockData();
+      settings.clockColorOn = in["enabled"];
+      saveSettings();
+      dataStore.version++;
+      unlockData();
+      clockColorPreview = -1;
+      server.send(200, "application/json", "{\"ok\":true}");
+      return;
+    }
+    String c = in["color"] | "none";
+    if (c.startsWith("#")) c.remove(0, 1);
+    char* end;
+    unsigned long v = strtoul(c.c_str(), &end, 16);
+    bool valid = c.length() == 6 && *end == 0;
+    if (valid && (in["save"] | false)) {
+      lockData();
+      settings.clockColor = v;
+      saveSettings();
+      dataStore.version++;  // redraw with it
+      unlockData();
+      clockColorPreview = -1;
+    } else if (valid) {
+      clockColorPreview = (int32_t)v;
+      clockColorPreviewMs = millis();
+    } else {
+      clockColorPreview = -1;
+    }
     server.send(200, "application/json", "{\"ok\":true}");
   });
   // Shows a holiday's clock now, to see what it looks like ({"name":"christmas"}; "none" = off).

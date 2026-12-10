@@ -69,6 +69,11 @@ void settingsToJson(const Settings& s, JsonDocument& doc) {
   doc["nightBrightness"] = s.nightBrightness;
   doc["tz"] = s.tz;
   doc["hostname"] = s.hostname;
+  char hex[8];
+  snprintf(hex, sizeof(hex), "#%06X", (unsigned)(s.clockColor & 0xFFFFFF));
+  doc["clockColor"] = hex;
+  doc["clockColorOn"] = s.clockColorOn;
+  doc["bootMessage"] = s.bootMessage;
   doc["finnhubKey"] = s.finnhubKey;
   doc["autoUpdate"] = s.autoUpdate;
 }
@@ -154,6 +159,23 @@ bool settingsFromJson(Settings& s, JsonVariantConst in) {
   if (in["nightBrightness"].is<int>()) s.nightBrightness = constrain(in["nightBrightness"].as<int>(), 0, 255);
   if (in["tz"].is<const char*>() && strlen(in["tz"]) > 0) s.tz = in["tz"].as<const char*>();
   if (in["hostname"].is<const char*>() && strlen(in["hostname"]) > 0) s.hostname = in["hostname"].as<const char*>();
+  if (in["clockColorOn"].is<bool>()) s.clockColorOn = in["clockColorOn"];
+  if (in["clockColor"].is<const char*>()) {  // "#RRGGBB"
+    const char* c = in["clockColor"];
+    if (*c == '#') c++;
+    char* end;
+    unsigned long v = strtoul(c, &end, 16);
+    if (end - c == 6 && *end == 0) s.clockColor = v;
+  }
+  if (in["bootMessage"].is<const char*>()) {
+    // Printable ASCII only (what the panel's fonts have), trimmed, up to 15 characters
+    // (the most that fit across in the small font). Blank goes back to the default.
+    String m;
+    for (const char* c = in["bootMessage"]; *c; c++) if (*c >= 0x20 && *c <= 0x7e) m += *c;
+    m.trim();
+    if (m.length() > 15) { m.remove(15); m.trim(); }
+    s.bootMessage = m.length() ? m : "TICKER";
+  }
   if (in["finnhubKey"].is<const char*>()) s.finnhubKey = in["finnhubKey"].as<const char*>();
   if (in["autoUpdate"].is<bool>()) s.autoUpdate = in["autoUpdate"];
   return true;
