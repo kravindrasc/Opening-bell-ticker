@@ -64,34 +64,72 @@ static float cycleSeconds(const Stop* st, int n) {
   return s;
 }
 
-uint32_t globeHoldMs(uint32_t minMs, uint8_t markets) {
-  // The first stretch ends after the last stop (the turn back to the first isn't needed);
-  // later ones a whole cycle apart.
-  Stop st[3];
-  int n = activeStops(markets, st);
-  float first = n * HOLD;
-  for (int i = 0; i < n - 1; i++) first += turnSeconds(turnDegrees(st, n, i));
-  float end = first, cycle = cycleSeconds(st, n);
-  while (end * 1000 < minMs) end += cycle;
-  return (uint32_t)(end * 1000);
-}
-
 static float smooth(float t) { return t * t * (3 - 2 * t); }
-static float easeTurn(float t) {  // ease in and out (cubic)
-  return t < 0.5f ? 4 * t * t * t : 1 - powf(-2 * t + 2, 3) / 2;
+
+// ---------- motion ----------
+// The globe never stops. At a stop it drifts east at DRIFT, passing the stop's longitude
+// halfway through. Between stops it speeds up and slows down again, zooming out on the way.
+//
+// While it zooms out, its centre also slides right (NEAR_X to FAR_X), which carries the land
+// right while the spin carries it left; zooming back in, both carry it left. Timing the spin
+// alone would make the land crawl while zooming out and then lurch at the top. So the turn
+// is planned from how fast the land at the centre of the globe moves across the panel: a
+// smooth rise and fall (sin²), from the drift speed to a peak and back. The spin is whatever
+// gives that speed after the slide.
+static const float DRIFT = 2.0f;          // degrees per second at a stop
+static const float ZOOM_LAG = 0.08f;      // the zoom starts this share of the turn after the spin,
+                                          // and ends as far before it, so the spin always leads
+static const float FULL_ZOOM_DEG = 100;   // a shorter turn zooms out only part of the way
+static const float LAND_K = 0.8829f * DEG_TO_RAD;  // cos(TILT_DEG): degrees of spin to radians
+                                                   // of travel at the centre of the globe
+
+struct Turn {
+  float seconds;  // how long it lasts
+  float degrees;  // how far it turns (the drift at the stops either side is not included)
+  float depth;    // how far it zooms out, 0-1
+  float peak;     // added to the land's speed at the top of the sin² curve, px/s
+};
+
+static float turnZoom(const Turn& tr, float u) {  // u = share of the turn, 0-1
+  float s = constrain((min(u, 1 - u) - ZOOM_LAG) / (0.5f - ZOOM_LAG), 0.0f, 1.0f);
+  return tr.depth * s * s * s * (s * (6 * s - 15) + 10);  // smootherstep
 }
-// 0 = zoomed in, 1 = the whole globe, from how far the turn has got (p = share of the angle),
-// so the zoom starts, peaks and lands together with the rotation.
-static float zoomAmount(float p) {
-  if (p < 0.45f) return smooth(p / 0.45f);
-  if (p > 0.55f) return smooth((1 - p) / 0.45f);
-  return 1;
+static float turnZoomRate(const Turn& tr, float u) {  // d(zoom)/du
+  float s = (min(u, 1 - u) - ZOOM_LAG) / (0.5f - ZOOM_LAG);
+  if (s <= 0 || s >= 1) return 0;
+  float d = tr.depth * 30 * s * s * (s - 1) * (s - 1) / (0.5f - ZOOM_LAG);
+  return u < 0.5f ? d : -d;
+}
+// Degrees per second at u, for a given peak.
+static float turnSpin(const Turn& tr, float u, float peak) {
+  float R = NEAR_R + (FAR_R - NEAR_R) * turnZoom(tr, u);
+  float slide = (FAR_X - NEAR_X) * turnZoomRate(tr, u) / tr.seconds;  // px/s, + = right
+  float b = sinf(3.1415927f * u);
+  float land = NEAR_R * DRIFT * LAND_K + peak * b * b;              // px/s, leftward
+  return (land + slide) / (R * LAND_K);
+}
+// The integral of the spin over [0, u], in degrees (Simpson's rule).
+static float turnTurned(const Turn& tr, float u, float peak) {
+  const int N = 32;
+  float h = u / N, sum = turnSpin(tr, 0, peak) + turnSpin(tr, u, peak);
+  for (int i = 1; i < N; i++) sum += (i & 1 ? 4 : 2) * turnSpin(tr, i * h, peak);
+  return sum * h / 3 * tr.seconds;
+}
+static Turn planTurn(float fullDegrees) {
+  Turn tr;
+  tr.seconds = turnSeconds(fullDegrees);
+  tr.degrees = fullDegrees - DRIFT * HOLD;
+  tr.depth = min(1.0f, tr.degrees / FULL_ZOOM_DEG);
+  // The spin is linear in the peak: solve for the one that covers the angle.
+  float base = turnTurned(tr, 1, 0), per = turnTurned(tr, 1, 1) - base;
+  tr.peak = (tr.degrees - base) / per;
+  return tr;
 }
 
 // Where the timeline is `t` seconds in.
 struct GlobeState {
   float lon = 0;     // the longitude facing us
-  float zoom = 0;    // see zoomAmount
+  float zoom = 0;    // 0 = zoomed in, 1 = the whole globe
   int stop = -1;     // the stop we're at (in the active stops), -1 while turning
   float fade = 0;    // dots and list, 0-1
   float since = 0;   // seconds since arriving at the stop
@@ -99,10 +137,13 @@ struct GlobeState {
 
 static GlobeState globeAt(float t, const Stop* st, int n) {
   GlobeState g;
-  t = fmodf(max(0.0f, t), cycleSeconds(st, n));
+  float cycle = cycleSeconds(st, n);
+  t = fmodf(t, cycle);
+  if (t < 0) t += cycle;  // before 0: the turn back to the first stop (sliding in)
   for (int i = 0; i < n; i++) {
+    float from = st[i].lon - DRIFT * HOLD / 2;  // where this stop's drift starts
     if (t < HOLD) {
-      g.lon = st[i].lon;
+      g.lon = from + DRIFT * t;
       g.stop = i;
       g.since = t;
       float f = min(1.0f, min(t / FADE, (HOLD - t) / FADE));
@@ -110,16 +151,19 @@ static GlobeState globeAt(float t, const Stop* st, int n) {
       return g;
     }
     t -= HOLD;
-    float deg = turnDegrees(st, n, i), len = turnSeconds(deg);
-    if (t < len) {
-      float p = easeTurn(t / len);
-      g.lon = st[i].lon + deg * p;
-      g.zoom = zoomAmount(p);
+    float deg = turnDegrees(st, n, i);
+    Turn tr = planTurn(deg);
+    if (t < tr.seconds) {
+      float u = t / tr.seconds;
+      // Scaled by the whole turn's own sum, so it lands exactly on the next drift.
+      float done = turnTurned(tr, u, tr.peak) / turnTurned(tr, 1, tr.peak);
+      g.lon = from + DRIFT * HOLD + tr.degrees * done;
+      g.zoom = turnZoom(tr, u);
       return g;
     }
-    t -= len;
+    t -= tr.seconds;
   }
-  g.lon = st[0].lon;
+  g.lon = st[0].lon - DRIFT * HOLD / 2;
   return g;
 }
 
@@ -165,25 +209,59 @@ static void level(uint32_t color, uint8_t pct, float out[3]) {
   out[2] = (color & 0xFF) * pct / 100.0f;
 }
 
-static void drawGlobeBody(float lonDeg, float zoom, const float* sun, const GlobeLook& look) {
+// Fast arcsine and arctangent for the per-pixel maths, in degrees. The land map is 1° per
+// cell, so these only need to be good to a small fraction of a degree (both are within
+// about 0.01°); the library versions made a frame take about 27 ms.
+// (In float: Arduino's PI, HALF_PI and RAD_TO_DEG are doubles, which the ESP32-S3 can only do
+// in software, so a stray one in here would cost far more than the trig itself.)
+static const float R2D = 57.2957795f, HALF_PI_F = 1.5707963f, PI_F = 3.1415927f;
+static float fastAsinDeg(float x) {  // Abramowitz & Stegun 4.4.45
+  float a = fabsf(x);
+  float r = 90.0f - sqrtf(1 - a) * (1.5707288f + a * (-0.2121144f + a * (0.0742610f - 0.0187293f * a))) * R2D;
+  return x < 0 ? -r : r;
+}
+static float fastAtan2Deg(float y, float x) {
+  float ax = fabsf(x), ay = fabsf(y);
+  float mx = max(ax, ay), mn = min(ax, ay);
+  if (mx == 0) return 0;
+  float a = mn / mx, s = a * a;
+  // atan on [0, 1], max error about 1e-5 rad
+  float r = ((((-0.0117212f * s + 0.05265332f) * s - 0.11643287f) * s + 0.19354346f) * s - 0.33262347f) * s * a + 0.99997726f * a;
+  if (ay > ax) r = HALF_PI_F - r;
+  if (x < 0) r = PI_F - r;
+  if (y < 0) r = -r;
+  return r * R2D;
+}
+
+// Only these columns of the globe are drawn (see globeColumns).
+static int colFrom = 0, colTo = GLOBE_COLS, colShift = 0;
+void globeColumns(int from, int to, int shift) {
+  colFrom = max(-GLOBE_LEAD, from);
+  colTo = min(GLOBE_COLS, to);
+  colShift = shift;
+}
+
+// centreZoom: where the centre sits, as for that zoom (normally the same as `zoom`).
+static void drawGlobeBody(float lonDeg, float zoom, float centreZoom, const float* sun, const GlobeLook& look) {
   float land[3], sea[3];
   level(look.land, look.landLevel, land);
   level(look.sea, look.seaLevel, sea);
   float R = NEAR_R + (FAR_R - NEAR_R) * zoom;
-  float cx = NEAR_X + (FAR_X - NEAR_X) * zoom, cy = NEAR_Y + (FAR_Y - NEAR_Y) * zoom;
+  float cx = NEAR_X + (FAR_X - NEAR_X) * centreZoom, cy = NEAR_Y + (FAR_Y - NEAR_Y) * centreZoom;
   float cT = cosf(TILT_DEG * DEG_TO_RAD), sT = sinf(TILT_DEG * DEG_TO_RAD);
   float cL = cosf(lonDeg * DEG_TO_RAD), sL = sinf(lonDeg * DEG_TO_RAD);
+  float invR = 1 / R;
   static const float OFF[2] = {0.25f, 0.75f};  // 2 x 2 samples per pixel: smooth coastlines and edge
 
   for (int py = 0; py < PANEL_H; py++) {
-    for (int px = 0; px < GLOBE_COLS; px++) {
+    for (int px = colFrom; px < colTo; px++) {
       // Skip pixels entirely outside the disc.
       float dx = fabsf(px + 0.5f - cx) - 0.71f, dy = fabsf(py + 0.5f - cy) - 0.71f;
       if (dx > 0 && dy > 0 && dx * dx + dy * dy > R * R) continue;
       float sum[3] = {0, 0, 0};
       for (float oy : OFF) {
         for (float ox : OFF) {
-          float nx = (px + ox - cx) / R, ny = (cy - (py + oy)) / R;
+          float nx = (px + ox - cx) * invR, ny = (cy - (py + oy)) * invR;
           float r2 = nx * nx + ny * ny;
           if (r2 > 1) continue;
           float z = sqrtf(1 - r2);
@@ -191,13 +269,13 @@ static void drawGlobeBody(float lonDeg, float zoom, const float* sun, const Glob
           float Y = ny * cT + z * sT;
           float Z = -ny * sT + z * cT;
           float Xw = nx * cL + Z * sL, Zw = Z * cL - nx * sL;
-          float lat = asinf(constrain(Y, -1.0f, 1.0f)) * RAD_TO_DEG;
-          float lon = atan2f(Xw, Zw) * RAD_TO_DEG;
+          float lat = fastAsinDeg(constrain(Y, -1.0f, 1.0f));
+          float lon = fastAtan2Deg(Xw, Zw);
           const float* c = isLand(lon, lat) ? land : sea;
           float shade = 1;
           if (sun) {
             float s = Xw * sun[0] + Y * sun[1] + Zw * sun[2];
-            float day = constrain((s + TWILIGHT) / (2 * TWILIGHT), 0.0f, 1.0f);
+            float day = constrain((s + TWILIGHT) * (0.5f / TWILIGHT), 0.0f, 1.0f);
             shade = NIGHT + (1 - NIGHT) * day;
           }
           for (int k = 0; k < 3; k++) sum[k] += c[k] * shade;
@@ -211,7 +289,7 @@ static void drawGlobeBody(float lonDeg, float zoom, const float* sun, const Glob
       }
       int r = constrain((int)lroundf(v[0]), 0, 255), gg = constrain((int)lroundf(v[1]), 0, 255),
           b = constrain((int)lroundf(v[2]), 0, 255);
-      if (r || gg || b) pixel(px, py, rgb(r, gg, b));
+      if (r || gg || b) pixel(px + colShift, py, rgb(r, gg, b));
     }
   }
 }
@@ -271,20 +349,60 @@ static void drawList(const GlobeState& g, const Stop& s, const Market* m, bool k
   }
 }
 
-void drawMarketsGlobe(float t, const GlobeLook& look) {
+// The last turn, from the last stop back to the first.
+static float lastTurnSeconds(const Stop* st, int n) { return turnSeconds(turnDegrees(st, n, n - 1)); }
+
+float globeEntrySeconds(uint8_t markets) {
+  Stop st[3];
+  int n = activeStops(markets, st);
+  return lastTurnSeconds(st, n) / 2;
+}
+
+float globeLeaveSeconds(float minSeconds, uint8_t markets) {
+  // The first time to leave is right as the last stop ends (the turn back to the first stop
+  // starts as the screen slides out); later ones are a whole cycle apart.
+  Stop st[3];
+  int n = activeStops(markets, st);
+  float end = n * HOLD;
+  for (int i = 0; i < n - 1; i++) end += turnSeconds(turnDegrees(st, n, i));
+  float cycle = cycleSeconds(st, n);
+  while (end < minSeconds) end += cycle;
+  return end;
+}
+
+volatile float globeDrawMs = 0;
+
+static void drawState(const GlobeState& g, float centreZoom, const Stop* st, const GlobeLook& look) {
+  uint32_t t0 = micros();
   clear();
   time_t now = time(nullptr);
   bool known = now >= 1700000000;  // before the clock is set: no night side, gray dots
-  Stop st[3];
-  int n = activeStops(look.markets, st);
-  GlobeState g = globeAt(t, st, n);
   float sun[3];
   if (known) sunVector(now, sun);
-  drawGlobeBody(g.lon, g.zoom, known ? sun : nullptr, look);
-  if (g.stop >= 0 && g.fade > 0) {
+  drawGlobeBody(g.lon, g.zoom, centreZoom, known ? sun : nullptr, look);
+  if (g.stop >= 0 && g.fade > 0 && colShift == 0) {  // (not in the slide-in's lead layer)
     Market m[MARKET_COUNT];
     marketStatus(now, m);
     drawPins(g, st[g.stop], m, known, look.closedRed);
     drawList(g, st[g.stop], m, known, look.closedRed);
   }
+  globeDrawMs = (micros() - t0) / 1000.0f;
+}
+
+void drawMarketsGlobe(float t, const GlobeLook& look) {
+  Stop st[3];
+  int n = activeStops(look.markets, st);
+  GlobeState g = globeAt(t, st, n);
+  drawState(g, g.zoom, st, look);
+}
+
+void drawMarketsGlobeLeaving(float t, float s, const GlobeLook& look) {
+  // The turn carries on (spinning, zooming out), but the centre stays where it was when the
+  // slide began: zooming out also moves it right, which would run against the scroll.
+  Stop st[3];
+  int n = activeStops(look.markets, st);
+  GlobeState g = globeAt(t + s, st, n);
+  float centreZoom = globeAt(t, st, n).zoom;
+  g.stop = -1;
+  drawState(g, centreZoom, st, look);
 }

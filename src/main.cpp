@@ -41,6 +41,10 @@ struct Card {
 // The current and next slides are drawn into their own canvases first, then slid across.
 enum class Phase { Boot, Hold, Scroll };
 static const int SLIDE_GAP = 4;  // blank columns between slides while scrolling
+// Slides to and from the globe take this much longer, eased more gently (smootherstep: it
+// starts and stops with no jolt), so the turning globe doesn't look rushed. Its top speed is
+// still a little below an ordinary slide's.
+static const float GLOBE_SLIDE_STRETCH = 1.3f;
 static const uint32_t ROLL_MS = 400;  // how long a changed number takes to roll into place
 // The holiday clock's opening animation: seconds since the clock appeared, -1 once it's done
 // (drawn still). 0 while another card shows, so a clock scrolling in shows the first frame.
@@ -56,6 +60,14 @@ static int moversLap = 0;
 // The globe (World markets, style Globe): seconds since it appeared. 0 while another card
 // shows, so a globe scrolling in shows its first frame.
 static float globeT = 0;
+// When the globe's clock started (its first stop), and whether that's been set for the
+// globe now showing. Kept apart from phaseStart so that, as the only screen, it keeps
+// turning smoothly when its turn restarts, and so it carries on while scrolling out.
+static uint32_t globeStart = 0;
+static bool globeShowing = false;
+// Sliding out: when it left, on its clock, and seconds since (-1 = not sliding out).
+static float globeLeaveAt = 0;
+static float globeLeaving = -1;
 static bool globeStyle() {
   lockData();
   bool on = settings.marketsStyle == 1;
@@ -235,7 +247,8 @@ static void renderCard(const Card& c, Canvas* slide) {
       drawn = true;
     }
   } else if (c.key == MARKETS_KEY) {
-    if (globeStyle()) drawMarketsGlobe(globeT, globeLook());
+    if (globeStyle() && globeLeaving >= 0) drawMarketsGlobeLeaving(globeT, globeLeaving, globeLook());
+    else if (globeStyle()) drawMarketsGlobe(globeT, globeLook());
     else drawMarkets();
     drawn = true;
   } else if (c.key == WEATHER_KEY || c.key == WEATHER_HOURS_KEY || c.key == WEATHER_DAYS_KEY) {
@@ -664,14 +677,10 @@ void loop() {
       Card marketsCard{false, MARKETS_KEY};
       bool globeOn = current.same(marketsCard) && globeStyle();
       bool globeMoving = globeOn && !blanked;
-      // When it appeared. Kept separately from phaseStart so that, as the only screen, it
-      // keeps turning smoothly when its turn restarts.
-      static uint32_t globeStart = 0;
-      static bool globeShowing = false;
       if (!current.same(marketsCard)) {
-        globeT = 0;  // a globe scrolling in starts from its first stop
+        globeT = 0;  // (a globe scrolling in is redrawn with its own clock: see Phase::Scroll)
         globeShowing = false;
-      } else if (!globeShowing) {
+      } else if (!globeShowing) {  // (one that slid in has its clock set already: Phase::Scroll)
         globeShowing = true;
         globeStart = phaseStart;
       }
@@ -679,7 +688,7 @@ void loop() {
         static uint32_t lastGlobeFrame = 0;
         if (now - lastGlobeFrame >= 33) {
           lastGlobeFrame = now;
-          globeT = (now - globeStart) / 1000.0f;
+          globeT = (int32_t)(now - globeStart) / 1000.0f;
           renderCard(current, curSlide);
           present(curSlide);
         }
@@ -735,10 +744,13 @@ void loop() {
         uint32_t lapMs = (uint32_t)moversLap * 1000 / speed;
         holdFor = max<uint32_t>(1, (holdMs + lapMs - 1) / lapMs) * lapMs;
       }
-      // The globe stays until the end of its last stop (Asia), at least the usual hold.
+      // The globe stays until the end of its last stop (Asia), at least the usual hold, then
+      // slides out as it starts turning back to the first.
       if (globeOn) {
-        uint32_t before = phaseStart - globeStart;  // how far it had turned when this turn began
-        holdFor = globeHoldMs(before + holdFor, globeLook().markets) - before;
+        float before = (int32_t)(phaseStart - globeStart) / 1000.0f;  // its clock when this turn began
+        float leave = globeLeaveSeconds(before + holdFor / 1000.0f, globeLook().markets);
+        globeLeaveAt = leave;
+        holdFor = (uint32_t)max(0.0f, (leave - before) * 1000);
       }
       if (now - phaseStart >= holdFor) {
         upcoming = cardAfter(current);
@@ -773,13 +785,23 @@ void loop() {
       // gently into place. The whole move still takes distance / speed seconds. Progress is
       // tied to the clock, so a late frame never slows the scroll down.
       uint32_t durationMs = (uint32_t)distance * 1000 / speed;
+      Card globeCard{false, MARKETS_KEY};
+      bool globeSlide = (current.same(globeCard) || upcoming.same(globeCard)) && globeStyle();
+      if (globeSlide) durationMs = (uint32_t)(durationMs * GLOBE_SLIDE_STRETCH);
       float t = (now - phaseStart) / (float)durationMs;
-      float eased = 0.5f - 0.5f * cosf(PI * min(t, 1.0f));
+      float tc = min(t, 1.0f);
+      float eased = globeSlide ? tc * tc * tc * (tc * (6 * tc - 15) + 10) : 0.5f - 0.5f * cosf(PI * tc);
       int offset = (int)lroundf(eased * distance);
       if (t >= 1.0f) {
         uint32_t ms = max<uint32_t>(1, now - phaseStart);
         lastScrollFps = (framesPresented() - framesAtStart) * 1000.0f / ms;
         lastScrollMaxGapMs = maxGapUs / 1000.0f;
+        if (upcoming.same(Card{false, MARKETS_KEY}) && globeStyle()) {
+          // The globe that slid in carries on: its clock started at -entry when the slide began.
+          globeStart = phaseStart + (uint32_t)(globeEntrySeconds(globeLook().markets) * 1000);
+          globeShowing = true;
+          globeT = (int32_t)(now - globeStart) / 1000.0f;
+        }
         std::swap(curSlide, nextSlide);
         current = upcoming;
         drawnCard = current;  // the slide now on screen shows this card: later redraws roll
@@ -792,12 +814,50 @@ void loop() {
         phase = Phase::Hold;
         phaseStart = now;
         shownOffset = -1;
-      } else if (offset != shownOffset) {
-        presentScroll(curSlide, nextSlide, offset, SLIDE_GAP);
+      } else {
+        // A globe scrolling in or out keeps turning: it's redrawn for every frame, but only the
+        // columns still on the panel, so the frames keep an even pace (a whole globe takes
+        // about 12 ms; skipping one every other frame made the scroll stutter). One scrolling
+        // in arrives mid-turn, zoomed out (its clock starts below zero: see
+        // globeEntrySeconds); one scrolling out keeps turning and zooming out around a fixed
+        // centre (see drawMarketsGlobeLeaving).
+        Card marketsCard{false, MARKETS_KEY};
+        bool globeIn = upcoming.same(marketsCard) && globeStyle();
+        bool globeOut = current.same(marketsCard) && globeStyle();
+        bool redrawn = false;
+        static Canvas* globeLead = nullptr;  // the incoming globe's part left of its slide
+        if (!globeIn) globeLead = nullptr;
+        static uint32_t lastGlobeSlideFrame = 0;
+        if ((globeIn || globeOut) && (offset != shownOffset || now - lastGlobeSlideFrame >= 16)) {
+          lastGlobeSlideFrame = now;
+          if (globeIn) {
+            globeColumns(0, offset - SLIDE_GAP);  // its slide sits at PANEL_W + gap - offset
+            globeT = (now - phaseStart) / 1000.0f - globeEntrySeconds(globeLook().markets);
+            renderCard(upcoming, nextSlide);
+            // The part left of its slide, so it arrives round rather than cut off straight.
+            static Canvas* lead = createCanvas();
+            globeColumns(-GLOBE_LEAD, 0, GLOBE_LEAD);
+            setTarget(lead);
+            drawMarketsGlobe(globeT, globeLook());
+            setTarget(nullptr);
+            globeLead = lead;
+          } else {
+            globeColumns(offset, 99);  // its slide sits at -offset
+            globeLeaving = (now - phaseStart) / 1000.0f;
+            globeT = globeLeaveAt;
+            renderCard(current, curSlide);
+            globeLeaving = -1;
+          }
+          globeColumns(0, 99);
+          redrawn = true;
+        }
+        if (offset != shownOffset || redrawn) {
+          presentScroll(curSlide, nextSlide, offset, SLIDE_GAP, globeLead, globeLead ? GLOBE_LEAD : 0);
         shownOffset = offset;
         uint32_t us = micros();
         maxGapUs = max(maxGapUs, us - lastFrameUs);
         lastFrameUs = us;
+        }
       }
       delay(1);
       break;

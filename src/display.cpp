@@ -128,15 +128,19 @@ void present(Canvas* c) {
 
 void show() { present(scratch); }
 
-void presentScroll(Canvas* from, Canvas* to, int offset, int gap) {
+void presentScroll(Canvas* from, Canvas* to, int offset, int gap, Canvas* lead, int leadCols) {
   const uint16_t* a = from->getBuffer();
   const uint16_t* b = to->getBuffer();
+  const uint16_t* l = lead ? lead->getBuffer() : nullptr;
   for (int x = 0; x < PANEL_W; x++) {
     int sx = x + offset;  // column in the long strip [from][gap][to]
+    int lx = sx - (PANEL_W + gap - leadCols);  // column in `lead`
+    bool inLead = l && lx >= 0 && lx < leadCols;
     for (int y = 0; y < PANEL_H; y++) {
       uint16_t c = 0;
       if (sx < PANEL_W) c = a[y * PANEL_W + sx];
       else if (sx >= PANEL_W + gap && sx < 2 * PANEL_W + gap) c = b[y * PANEL_W + sx - PANEL_W - gap];
+      if (inLead && l[y * PANEL_W + lx]) c = l[y * PANEL_W + lx];
       mirror[y * PANEL_W + x] = c;
     }
   }

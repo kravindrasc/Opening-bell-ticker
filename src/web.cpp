@@ -17,6 +17,7 @@
 #include "movers.h"
 #include "screens.h"
 #include "web.h"
+#include "globe.h"
 #include "settings.h"
 #include "data.h"
 #include "display.h"
@@ -113,6 +114,7 @@ static void handleStatus() {
   doc["previousBoot"] = diagPreviousBoot();
   doc["scrollFps"] = lastScrollFps;  // frames per second during the last slide transition
   doc["scrollMaxGapMs"] = lastScrollMaxGapMs;
+  doc["globeDrawMs"] = globeDrawMs;
   doc["pushUs"] = lastPushMicros();
 
   lockData();

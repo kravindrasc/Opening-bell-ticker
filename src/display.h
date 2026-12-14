@@ -44,7 +44,10 @@ void rollDirection(int dir);
 void rollSign(int sign);
 // Shows `from` moved `offset` pixels to the left, followed by `gap` blank columns, then `to`.
 // offset 0 = only `from`; offset PANEL_W + gap = only `to`.
-void presentScroll(Canvas* from, Canvas* to, int offset, int gap);
+// `lead`, if given: what `to` shows just left of its own first column (its columns 0 to
+// leadCols - 1 are `to`'s columns -leadCols to -1), drawn over the gap and `from` wherever
+// it isn't black. The globe uses it to slide in round instead of cut off at its slide's edge.
+void presentScroll(Canvas* from, Canvas* to, int offset, int gap, Canvas* lead = nullptr, int leadCols = 0);
 
 // What's on the panel right now, PANEL_W x PANEL_H RGB565 pixels (row by row).
 const uint16_t* frameBuffer();
