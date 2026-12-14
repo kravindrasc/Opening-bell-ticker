@@ -269,6 +269,7 @@ void textCenter(int y, const String& s, uint16_t color, Font f) {
 void fillRect(int x, int y, int w, int h, uint16_t c) { canvas->fillRect(x, y, w, h, c); }
 void drawRect(int x, int y, int w, int h, uint16_t c) { canvas->drawRect(x, y, w, h, c); }
 void pixel(int x, int y, uint16_t c) { canvas->drawPixel(x, y, c); }
+uint16_t getPixel(int x, int y) { return canvas->getPixel(x, y); }
 
 void triangleUp(int x, int y, uint16_t c) {
   for (int r = 0; r < 4; r++) canvas->drawFastHLine(x + 3 - r, y + r, 2 * r + 1, c);

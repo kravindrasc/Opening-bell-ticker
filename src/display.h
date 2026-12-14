@@ -72,6 +72,7 @@ void textCenter(int y, const String& s, uint16_t color, Font f = Font::Normal);
 void fillRect(int x, int y, int w, int h, uint16_t color);
 void drawRect(int x, int y, int w, int h, uint16_t color);
 void pixel(int x, int y, uint16_t color);
+uint16_t getPixel(int x, int y);  // what's drawn there so far (0 outside the panel)
 void triangleUp(int x, int y, uint16_t color);    // 7 wide x 4 tall, (x,y) top-left
 void triangleDown(int x, int y, uint16_t color);
 // Double-size text for the clock: digits are 10x14 with a 2px gap (12px per character);

@@ -20,6 +20,16 @@ void settingsDefaults(Settings& s) {
   s.teams = {{"nfl", "17", "NE", "New England Patriots"}, {"mlb", "2", "BOS", "Boston Red Sox"}};
 }
 
+// "#RRGGBB" (or "RRGGBB") into `out`; anything else leaves it unchanged.
+static void parseHexColor(JsonVariantConst v, uint32_t& out) {
+  if (!v.is<const char*>()) return;
+  const char* c = v.as<const char*>();
+  if (*c == '#') c++;
+  char* end;
+  unsigned long n = strtoul(c, &end, 16);
+  if (end - c == 6 && *end == 0) out = n;
+}
+
 void settingsToJson(const Settings& s, JsonDocument& doc) {
   doc["stocksEnabled"] = s.stocksEnabled;
   doc["sparkline"] = s.sparkline;
@@ -30,6 +40,17 @@ void settingsToJson(const Settings& s, JsonDocument& doc) {
   doc["clockEnabled"] = s.clockEnabled;
   doc["marketsEnabled"] = s.marketsEnabled;
   doc["marketsWhenUsClosed"] = s.marketsWhenUsClosed;
+  doc["marketsStyle"] = s.marketsStyle;
+  doc["globeOutline"] = s.globeOutline;
+  char landHex[8], seaHex[8];
+  snprintf(landHex, sizeof(landHex), "#%06X", (unsigned)(s.globeLand & 0xFFFFFF));
+  snprintf(seaHex, sizeof(seaHex), "#%06X", (unsigned)(s.globeSea & 0xFFFFFF));
+  doc["globeLand"] = landHex;
+  doc["globeLandLevel"] = s.globeLandLevel;
+  doc["globeSea"] = seaHex;
+  doc["globeSeaLevel"] = s.globeSeaLevel;
+  doc["globeClosed"] = s.globeClosed;
+  doc["globeMarkets"] = s.globeMarkets;
   doc["moversEnabled"] = s.moversEnabled;
   doc["moversStyle"] = s.moversStyle;
   doc["moversCount"] = s.moversCount;
@@ -106,6 +127,17 @@ bool settingsFromJson(Settings& s, JsonVariantConst in) {
   if (in["clockEnabled"].is<bool>()) s.clockEnabled = in["clockEnabled"];
   if (in["marketsEnabled"].is<bool>()) s.marketsEnabled = in["marketsEnabled"];
   if (in["marketsWhenUsClosed"].is<bool>()) s.marketsWhenUsClosed = in["marketsWhenUsClosed"];
+  if (in["marketsStyle"].is<int>()) s.marketsStyle = constrain(in["marketsStyle"].as<int>(), 0, 1);
+  if (in["globeOutline"].is<bool>()) s.globeOutline = in["globeOutline"];
+  parseHexColor(in["globeLand"], s.globeLand);
+  parseHexColor(in["globeSea"], s.globeSea);
+  if (in["globeLandLevel"].is<int>()) s.globeLandLevel = constrain(in["globeLandLevel"].as<int>(), 0, 100);
+  if (in["globeSeaLevel"].is<int>()) s.globeSeaLevel = constrain(in["globeSeaLevel"].as<int>(), 0, 100);
+  if (in["globeClosed"].is<int>()) s.globeClosed = constrain(in["globeClosed"].as<int>(), 0, 1);
+  if (in["globeMarkets"].is<int>()) {
+    int m = in["globeMarkets"].as<int>() & 0x3F;
+    if (m) s.globeMarkets = m;  // at least one exchange
+  }
   if (in["moversEnabled"].is<bool>()) s.moversEnabled = in["moversEnabled"];
   if (in["moversStyle"].is<int>()) s.moversStyle = constrain(in["moversStyle"].as<int>(), 0, 1);
   if (in["moversCount"].is<int>()) s.moversCount = constrain(in["moversCount"].as<int>(), 4, 20);

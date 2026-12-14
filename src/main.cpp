@@ -20,6 +20,7 @@
 #include "weather.h"
 #include "movers.h"
 #include "ota.h"
+#include "globe.h"
 
 static const char* SETUP_AP = "Ticker-Setup";
 static const char* MOVERS_KEY = "#movers";    // the biggest movers tape
@@ -52,6 +53,28 @@ static float moversOffset = 0;
 static float changeSwap = 0;
 static String changeSwapKey;
 static int moversLap = 0;
+// The globe (World markets, style Globe): seconds since it appeared. 0 while another card
+// shows, so a globe scrolling in shows its first frame.
+static float globeT = 0;
+static bool globeStyle() {
+  lockData();
+  bool on = settings.marketsStyle == 1;
+  unlockData();
+  return on;
+}
+static GlobeLook globeLook() {
+  GlobeLook l;
+  lockData();
+  l.land = settings.globeLand;
+  l.landLevel = settings.globeLandLevel;
+  l.sea = settings.globeSea;
+  l.seaLevel = settings.globeSeaLevel;
+  l.closedRed = settings.globeClosed == 1;
+  l.markets = settings.globeMarkets;
+  l.outline = settings.globeOutline;
+  unlockData();
+  return l;
+}
 
 static Phase phase = Phase::Boot;
 static uint32_t phaseStart = 0;
@@ -212,7 +235,8 @@ static void renderCard(const Card& c, Canvas* slide) {
       drawn = true;
     }
   } else if (c.key == MARKETS_KEY) {
-    drawMarkets();
+    if (globeStyle()) drawMarketsGlobe(globeT, globeLook());
+    else drawMarkets();
     drawn = true;
   } else if (c.key == WEATHER_KEY || c.key == WEATHER_HOURS_KEY || c.key == WEATHER_DAYS_KEY) {
     lockData();
@@ -507,8 +531,8 @@ void loop() {
   static Card drawnCard;
   static bool drawnAny = false;
   auto drawCurrent = [&]() {
-    // The movers tape is redrawn every frame anyway (it moves), so it never rolls.
-    if (drawnAny && !blanked && current.same(drawnCard) && current.key != MOVERS_KEY) {
+    // The movers tape and the globe are redrawn every frame anyway (they move), so they never roll.
+    if (drawnAny && !blanked && current.same(drawnCard) && current.key != MOVERS_KEY && current.key != MARKETS_KEY) {
       renderCard(current, nextSlide);
       presentRoll(curSlide, nextSlide, ROLL_MS);
       std::swap(curSlide, nextSlide);
@@ -636,6 +660,33 @@ void loop() {
         drawnMinute = minute;
       }
 
+      // The globe turns while it's on screen, about 30 frames a second.
+      Card marketsCard{false, MARKETS_KEY};
+      bool globeOn = current.same(marketsCard) && globeStyle();
+      bool globeMoving = globeOn && !blanked;
+      // When it appeared. Kept separately from phaseStart so that, as the only screen, it
+      // keeps turning smoothly when its turn restarts.
+      static uint32_t globeStart = 0;
+      static bool globeShowing = false;
+      if (!current.same(marketsCard)) {
+        globeT = 0;  // a globe scrolling in starts from its first stop
+        globeShowing = false;
+      } else if (!globeShowing) {
+        globeShowing = true;
+        globeStart = phaseStart;
+      }
+      if (globeMoving) {
+        static uint32_t lastGlobeFrame = 0;
+        if (now - lastGlobeFrame >= 33) {
+          lastGlobeFrame = now;
+          globeT = (now - globeStart) / 1000.0f;
+          renderCard(current, curSlide);
+          present(curSlide);
+        }
+        drawnVersion = version;
+        drawnMinute = minute;
+      }
+
       // Stocks with the dollar change on: the change row swaps from the percentage to the
       // dollar change once per turn, on this timeline of the stock's time on screen:
       //   15% buffer | percentage | slide | dollar change | 15% buffer
@@ -684,10 +735,15 @@ void loop() {
         uint32_t lapMs = (uint32_t)moversLap * 1000 / speed;
         holdFor = max<uint32_t>(1, (holdMs + lapMs - 1) / lapMs) * lapMs;
       }
+      // The globe stays until the end of its last stop (Asia), at least the usual hold.
+      if (globeOn) {
+        uint32_t before = phaseStart - globeStart;  // how far it had turned when this turn began
+        holdFor = globeHoldMs(before + holdFor, globeLook().markets) - before;
+      }
       if (now - phaseStart >= holdFor) {
         upcoming = cardAfter(current);
         if (upcoming.same(current)) {  // only one item: nothing to scroll to
-          phaseStart = now;
+          phaseStart = now;  // (the globe keeps turning: it's timed from globeStart)
           changeSwap = 0;  // its turn starts again on the percentage
           drawCurrent();
           break;
@@ -704,7 +760,7 @@ void loop() {
           present(curSlide);
         }
       }
-      delay(tapeMoving ? 2 : 20);  // the tape needs smooth frames
+      delay(tapeMoving || globeMoving ? 2 : 20);  // the tape and the globe need smooth frames
       break;
     }
 

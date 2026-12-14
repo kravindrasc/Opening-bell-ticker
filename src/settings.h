@@ -31,6 +31,14 @@ struct Settings {
   uint32_t clockColor = 0xFFFFFF;  // the clock's time (0xRRGGBB); the date and AM/PM are a dimmer shade
   bool marketsEnabled = true;    // world markets open/closed screen, once per rotation
   bool marketsWhenUsClosed = true;  // ...but only while the NYSE is closed (overnight / weekends)
+  uint8_t marketsStyle = 0;      // 0 = list of the six exchanges, 1 = turning globe (see globe.h)
+  bool globeOutline = false;     // globe style: a dim ring around the globe's edge
+  uint32_t globeLand = 0xFFFFFF; // globe style: land color (0xRRGGBB) and brightness (0-100%)
+  uint8_t globeLandLevel = 55;
+  uint32_t globeSea = 0x1E5AFF;  // ...sea color and brightness (0 = LEDs off)
+  uint8_t globeSeaLevel = 0;
+  uint8_t globeClosed = 0;       // ...closed exchanges: 0 = blue, 1 = red
+  uint8_t globeMarkets = 0x3F;   // ...which exchanges it visits, one bit each in marketStatus order
   // Biggest movers: the US session's largest moves among big companies, as a moving tape.
   bool moversEnabled = true;
   uint8_t moversStyle = 0;       // 0 = columns (symbol / price / change), 1 = gainers over losers

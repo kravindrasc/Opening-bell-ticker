@@ -98,6 +98,10 @@ input:focus, select:focus { outline: 2px solid var(--accent); outline-offset: -1
 .pop .btn { padding: 6px 10px; font-size: 13px; }
 input[type=range] { width: 100%; accent-color: var(--accent); }
 .val { font-variant-numeric: tabular-nums; color: var(--muted); font-size: 13px; min-width: 34px; text-align: right; }
+input[type=color] { flex: none; width: 34px; height: 28px; padding: 0; border: 1px solid var(--line); border-radius: 6px; background: none; cursor: pointer; }
+.field .ctl.checks { display: grid; grid-template-columns: repeat(3, auto); justify-content: end; gap: 6px 14px; }
+.checks label { display: flex; align-items: center; gap: 6px; font-size: 14px; cursor: pointer; }
+.checks input { accent-color: var(--accent); width: 16px; height: 16px; margin: 0; }
 .switch { position: relative; width: 44px; height: 26px; flex: none; }
 .switch input { opacity: 0; width: 0; height: 0; }
 .switch span { position: absolute; inset: 0; background: var(--line); border-radius: 999px; transition: .15s; cursor: pointer; }
@@ -285,9 +289,37 @@ body.drag-active { user-select: none; -webkit-user-select: none; }
       </div>
       <div class="screen-body" hidden>
         <p class="hint" style="margin-top:0">One screen showing whether Tokyo (JPX), Hong Kong (HKEX), Shanghai (SSE), Frankfurt (XETRA), London (LSE) and New York (NYSE) are open: green dot open, red dot closed. Uses each exchange's hours and holidays (checked with Yahoo Finance every 15 minutes).</p>
-        <div class="field" id="marketsFields"><label for="marketsWhenUsClosed">Only while US markets are closed
+        <div id="marketsFields">
+        <div class="field"><label for="marketsStyle">Style</label>
+          <div class="ctl"><select id="marketsStyle">
+            <option value="0">List</option>
+            <option value="1">Globe</option>
+          </select></div></div>
+        <p class="hint" id="marketsStyleHint"></p>
+        <div id="globeFields">
+        <div class="field"><label for="globeLandLevel">Land
+          <div class="hint">Color and brightness.</div></label>
+          <div class="ctl"><input type="color" id="globeLand" aria-label="Land color"><input type="range" id="globeLandLevel" min="0" max="100"><span class="val" id="globeLandVal"></span></div></div>
+        <div class="field"><label for="globeSeaLevel">Sea
+          <div class="hint">Color and brightness. Off leaves the sea dark, so only the land shows.</div></label>
+          <div class="ctl"><input type="color" id="globeSea" aria-label="Sea color"><input type="range" id="globeSeaLevel" min="0" max="100"><span class="val" id="globeSeaVal"></span></div></div>
+        <div class="field"><label for="globeClosed">Closed markets
+          <div class="hint">Open markets are always green.</div></label>
+          <div class="ctl"><select id="globeClosed">
+            <option value="0">Blue</option>
+            <option value="1">Red</option>
+          </select></div></div>
+        <div class="field"><label>Markets
+          <div class="hint">Which exchanges the globe stops at. A region with none chosen is skipped.</div></label>
+          <div class="ctl checks" id="globeMarkets"></div></div>
+        <div class="field"><label for="globeOutline">Outline
+          <div class="hint">A dim ring around the edge of the globe. With the sea dark, it keeps the globe's shape.</div></label>
+          <div class="ctl"><label class="switch"><input type="checkbox" id="globeOutline"><span></span></label></div></div>
+        </div>
+        <div class="field"><label for="marketsWhenUsClosed">Only while US markets are closed
           <div class="hint">Hides this screen during NYSE trading hours (9:30 AM to 4 PM Eastern, weekdays), so it only appears overnight and on weekends.</div></label>
           <div class="ctl"><label class="switch"><input type="checkbox" id="marketsWhenUsClosed"><span></span></label></div></div>
+        </div>
       </div>
     </section>
 
@@ -497,7 +529,12 @@ function renderSummaries() {
     ? 'The biggest gainers run along the top in green, the biggest losers along the bottom in red (half of "How many" each).'
     : 'A "Top movers" card, then each stock as a column: symbol, price, and the change in green or red.';
   renderMovers();
-  $('marketsSummary').textContent = cfg.marketsWhenUsClosed ? 'Only while US markets are closed' : 'All day';
+  $('marketsSummary').textContent = (cfg.marketsStyle == 1 ? 'Globe' : 'List') + ' · ' +
+    (cfg.marketsWhenUsClosed ? 'Only while US markets are closed' : 'All day');
+  $('globeFields').classList.toggle('hidden', cfg.marketsStyle != 1);
+  $('marketsStyleHint').textContent = cfg.marketsStyle == 1
+    ? 'A turning globe that stops on New York, then London and Frankfurt, then Tokyo, Hong Kong and Shanghai. Each stop lists its exchanges, with a dot on the globe for each: green and pulsing while open, blue while closed. The dark side is where it is night right now. One turn takes about 28 seconds, so this screen stays up longer than the others.'
+    : 'All six exchanges at once, in two columns.';
   const live = (status?.games || []).filter(g => g.state === 'in').length;
   $('gamesSummary').textContent = (cfg.teams.length ? plural(cfg.teams.length, 'team', 'teams') : 'No teams yet') +
     (live ? ` · ${live} live now` : '');
@@ -713,6 +750,33 @@ function syncMarkets() { $('marketsFields').style.opacity = cfg.marketsEnabled ?
 function syncWeather() { $('weatherFields').style.opacity = cfg.weatherEnabled ? 1 : .45; }
 $('moversStyle').addEventListener('change', () => { cfg.moversStyle = +$('moversStyle').value; dirty(); });
 $('moversCount').addEventListener('change', () => { cfg.moversCount = +$('moversCount').value; dirty(); });
+$('marketsStyle').addEventListener('change', () => { cfg.marketsStyle = +$('marketsStyle').value; dirty(); });
+
+// Globe: land and sea colors and brightness, closed color, which exchanges it visits.
+// Bits follow the ticker's exchange order (markets.h): JPX, HKEX, SSE, XETRA, LSE, NYSE.
+const GLOBE_MARKETS = [['NYSE', 5, 'New York'], ['LSE', 4, 'London'], ['XETRA', 3, 'Frankfurt'],
+                       ['JPX', 0, 'Tokyo'], ['HKEX', 1, 'Hong Kong'], ['SSE', 2, 'Shanghai']];
+for (const [name, bit, city] of GLOBE_MARKETS) {
+  const box = el('input', { type: 'checkbox', 'data-bit': bit, 'aria-label': `${name} (${city})` });
+  box.addEventListener('change', () => {
+    let m = 0;
+    for (const b of $('globeMarkets').querySelectorAll('input')) if (b.checked) m |= 1 << +b.dataset.bit;
+    if (!m) { box.checked = true; return; }  // at least one
+    cfg.globeMarkets = m;
+    dirty();
+  });
+  $('globeMarkets').append(el('label', { title: city }, box, name));
+}
+for (const part of ['Land', 'Sea']) {
+  $('globe' + part).addEventListener('input', () => { cfg['globe' + part] = $('globe' + part).value.toUpperCase(); dirty(); });
+  $('globe' + part + 'Level').addEventListener('input', () => {
+    cfg['globe' + part + 'Level'] = +$('globe' + part + 'Level').value;
+    $('globe' + part + 'Val').textContent = levelLabel(cfg['globe' + part + 'Level']);
+    dirty();
+  });
+}
+function levelLabel(v) { return v === 0 ? 'Off' : v + '%'; }
+$('globeClosed').addEventListener('change', () => { cfg.globeClosed = +$('globeClosed').value; dirty(); });
 function renderMovers() {
   const m = status?.movers;
   if (!m?.list?.length) { $('moversNow').textContent = status ? 'Not loaded yet' : 'Loading…'; return; }
@@ -757,7 +821,7 @@ async function searchPlaces() {
 function syncScroll() { $('speedField').style.opacity = cfg.scrollEnabled ? 1 : .45; }
 // A move covers the panel width plus the gap between slides (64 + 4 pixels).
 function scrollLabel(speed) { return (68 / speed).toFixed(1) + ' s'; }
-['stocksEnabled', 'sparkline', 'changeSwap', 'sportsEnabled', 'clockEnabled', 'weatherEnabled', 'weatherHours', 'weatherDays', 'marketsEnabled', 'marketsWhenUsClosed', 'moversEnabled', 'focusLive', 'nightEnabled', 'scrollEnabled', 'celebrate', 'autoUpdate'].forEach(bindToggle);
+['stocksEnabled', 'sparkline', 'changeSwap', 'sportsEnabled', 'clockEnabled', 'weatherEnabled', 'weatherHours', 'weatherDays', 'marketsEnabled', 'marketsWhenUsClosed', 'globeOutline', 'moversEnabled', 'focusLive', 'nightEnabled', 'scrollEnabled', 'celebrate', 'autoUpdate'].forEach(bindToggle);
 $('scrollEnabled').addEventListener('change', syncScroll);
 bindNumber('rotateSeconds');
 $('scrollSpeed').addEventListener('input', () => {
@@ -809,8 +873,16 @@ for (let h = 0; h < 24; h++) {
 ZONES.forEach(([v, l]) => $('tz').append(new Option(l, v)));
 
 function fillForm() {
-  ['stocksEnabled', 'sparkline', 'changeSwap', 'sportsEnabled', 'clockEnabled', 'weatherEnabled', 'weatherHours', 'weatherDays', 'marketsEnabled', 'marketsWhenUsClosed', 'moversEnabled', 'focusLive', 'nightEnabled', 'scrollEnabled', 'celebrate', 'autoUpdate'].forEach(id => $(id).checked = !!cfg[id]);
+  ['stocksEnabled', 'sparkline', 'changeSwap', 'sportsEnabled', 'clockEnabled', 'weatherEnabled', 'weatherHours', 'weatherDays', 'marketsEnabled', 'marketsWhenUsClosed', 'globeOutline', 'moversEnabled', 'focusLive', 'nightEnabled', 'scrollEnabled', 'celebrate', 'autoUpdate'].forEach(id => $(id).checked = !!cfg[id]);
   $('moversStyle').value = String(cfg.moversStyle ?? 0);
+  $('marketsStyle').value = String(cfg.marketsStyle ?? 0);
+  for (const part of ['Land', 'Sea']) {
+    $('globe' + part).value = (cfg['globe' + part] || '#FFFFFF').toLowerCase();
+    $('globe' + part + 'Level').value = cfg['globe' + part + 'Level'] ?? 0;
+    $('globe' + part + 'Val').textContent = levelLabel(cfg['globe' + part + 'Level'] ?? 0);
+  }
+  $('globeClosed').value = String(cfg.globeClosed ?? 0);
+  for (const b of $('globeMarkets').querySelectorAll('input')) b.checked = !!((cfg.globeMarkets ?? 63) & (1 << +b.dataset.bit));
   $('moversCount').value = String(cfg.moversCount ?? 10);
   ['brightness', 'rotateSeconds', 'scrollSpeed', 'nightBrightness', 'nightStart', 'nightEnd', 'boldText'].forEach(id => $(id).value = cfg[id]);
   $('scrollSpeedVal').textContent = scrollLabel(cfg.scrollSpeed);
