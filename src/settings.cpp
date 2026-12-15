@@ -104,6 +104,8 @@ void settingsToJson(const Settings& s, JsonDocument& doc) {
   doc["bootMessage"] = s.bootMessage;
   doc["finnhubKey"] = s.finnhubKey;
   doc["autoUpdate"] = s.autoUpdate;
+  doc["updateRepo"] = s.updateRepo;
+  doc["updateFrom"] = s.updateFrom;
 }
 
 bool settingsFromJson(Settings& s, JsonVariantConst in) {
@@ -223,6 +225,16 @@ bool settingsFromJson(Settings& s, JsonVariantConst in) {
   }
   if (in["finnhubKey"].is<const char*>()) s.finnhubKey = in["finnhubKey"].as<const char*>();
   if (in["autoUpdate"].is<bool>()) s.autoUpdate = in["autoUpdate"];
+  if (in["updateRepo"].is<const char*>()) {  // blank = the original project; anything malformed is ignored
+    String r = in["updateRepo"].as<const char*>();
+    r.trim();
+    if (r.startsWith("https://github.com/")) r = r.substring(19);
+    while (r.endsWith("/")) r.remove(r.length() - 1);
+    if (r.endsWith(".git")) r.remove(r.length() - 4);
+    if (r.isEmpty()) s.updateRepo = OTA_DEFAULT_REPO;
+    else if (otaValidRepo(r)) s.updateRepo = r;
+  }
+  if (in["updateFrom"].is<const char*>() && otaValidRepo(in["updateFrom"].as<const char*>())) s.updateFrom = in["updateFrom"].as<const char*>();
   return true;
 }
 

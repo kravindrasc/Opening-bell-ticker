@@ -18,6 +18,13 @@ static const uint32_t CHECK_EVERY_MS = 6UL * 60 * 60 * 1000;
 
 void otaRequestCheck() { checkRequested = true; }
 
+bool otaValidRepo(const String& repo) {
+  int slash = repo.indexOf('/');
+  if (slash <= 0 || slash != repo.lastIndexOf('/') || slash == (int)repo.length() - 1 || repo.length() > 140) return false;
+  for (char c : repo) if (!(isalnum(c) || c == '-' || c == '_' || c == '.' || c == '/')) return false;
+  return repo.indexOf("..") < 0;
+}
+
 // "v0.4.10" -> 4010 style comparison: true if `a` is a newer version than `b`.
 static bool newer(const String& a, const String& b) {
   int x[3] = {0, 0, 0}, y[3] = {0, 0, 0};
@@ -36,7 +43,7 @@ static void setState(const String& s) {
 
 // Downloads the .bin and writes it to the spare app slot. GitHub answers the asset URL
 // with a redirect to its download server, which HTTPClient follows.
-static bool install(const String& url, const String& version) {
+static bool install(const String& url, const String& version, const String& repo) {
   WiFiClientSecure client;
   client.setInsecure();
   HTTPClient http;
@@ -96,6 +103,11 @@ static bool install(const String& url, const String& version) {
     setState("Update failed after " + String(written / 1024) + " KB (error " + String(Update.getError()) + ")");
     return false;
   }
+  // Remember where it came from, so a later switch to another repo is noticed.
+  lockData();
+  settings.updateFrom = repo;
+  unlockData();
+  saveSettings();
   setState("Installed v" + version + ", restarting");
   diagMark("ota: installed %s, restarting", version.c_str());
   delay(1500);  // let the panel show "done"
@@ -110,8 +122,11 @@ static void check(bool force) {
   filter["assets"][0]["browser_download_url"] = true;
   JsonDocument doc;
   int status = 0;
-  if (!httpGetJson("https://api.github.com/repos/" OTA_REPO "/releases/latest", doc, filter, &status)) {
-    setState(status == 404 ? "No releases yet" : "Couldn't reach GitHub (" + String(status) + ")");
+  lockData();
+  String repo = settings.updateRepo, from = settings.updateFrom;
+  unlockData();
+  if (!httpGetJson("https://api.github.com/repos/" + repo + "/releases/latest", doc, filter, &status)) {
+    setState(status == 404 ? "No releases in " + repo : "Couldn't reach GitHub (" + String(status) + ")");
     return;
   }
   String tag = doc["tag_name"] | "";
@@ -126,11 +141,13 @@ static void check(bool force) {
   bool autoOn = settings.autoUpdate;
   unlockData();
 
-  if (version.isEmpty()) { setState("No releases yet"); return; }
-  if (!newer(version, FIRMWARE_VERSION)) { setState("Up to date"); return; }
+  // Switching to another repo installs its latest release, whatever its version number.
+  bool switching = !repo.equalsIgnoreCase(from);
+  if (version.isEmpty()) { setState("No releases in " + repo); return; }
+  if (!switching && !newer(version, FIRMWARE_VERSION)) { setState("Up to date"); return; }
   if (url.isEmpty()) { setState("v" + version + " has no build for this board"); return; }
-  if (!autoOn && !force) { setState("v" + version + " is available"); return; }
-  install(url, version);
+  if (!autoOn && !force) { setState("v" + version + (switching ? " from " + repo : "") + " is available"); return; }
+  install(url, version, repo);
 }
 
 void otaTick() {

@@ -2,6 +2,7 @@
 // Stored as /config.json on the device's flash, so it survives power cycles.
 #pragma once
 #include <Arduino.h>
+#include "ota.h"  // (OTA_DEFAULT_REPO)
 #include <ArduinoJson.h>
 #include <vector>
 
@@ -82,6 +83,9 @@ struct Settings {
   String bootMessage = "TICKER";         // the first line on the panel while it starts up (up to 15 characters)
   String finnhubKey;                     // optional fallback stock source
   bool autoUpdate = true;                // install new GitHub releases automatically (see ota.h)
+  String updateRepo = OTA_DEFAULT_REPO;  // where updates come from: "owner/name" on GitHub (a fork, say)
+  String updateFrom = OTA_DEFAULT_REPO;  // where the running firmware came from (set when it installs
+                                         // an update), so changing updateRepo installs that fork's build
 };
 
 extern Settings settings;

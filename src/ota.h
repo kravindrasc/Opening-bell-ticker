@@ -8,7 +8,11 @@
 #pragma once
 #include <Arduino.h>
 
-#define OTA_REPO "kravindrasc/Opening-bell-ticker"
+// The original project. settings.updateRepo can point at a fork instead (any public GitHub
+// repo whose releases carry the same .bin files, e.g. one forked from this one).
+#define OTA_DEFAULT_REPO "kravindrasc/Opening-bell-ticker"
+// "owner/name" as GitHub allows them: letters, digits, '-', '_' and '.' (no other characters).
+bool otaValidRepo(const String& repo);
 
 struct OtaStatus {
   String state = "Not checked yet";  // shown on the settings page
@@ -21,7 +25,8 @@ struct OtaStatus {
 extern OtaStatus otaStatus;  // guarded by lockData()/unlockData()
 
 // Called from the data task every loop. Checks when it's due (or when asked to), and
-// installs a newer release. Network I/O: data task only. Doesn't return if it installs.
+// installs a newer release. After switching to another repo (settings.updateRepo differs from
+// settings.updateFrom), its latest release is installed whatever its version number. Network I/O: data task only. Doesn't return if it installs.
 void otaTick();
 // Ask for a check now (from the settings page); a newer release is installed even if
 // automatic updates are off.

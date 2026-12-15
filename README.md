@@ -304,6 +304,14 @@ On the settings page, **Firmware** shows the update status. **Check now** looks 
 
 Only the `esp32s3_n16r8` build is published. A MatrixPortal or plain ESP32 ticker reports "no build for this board" and needs manual updates.
 
+**From your own fork.** Anyone can fork this repo, change the ticker however they like, and have their ticker update from the fork instead:
+
+1. Fork the repo on GitHub, then open the fork's **Actions** tab and turn workflows on (GitHub leaves them off in a new fork).
+2. Make your changes, bump `FIRMWARE_VERSION` in `platformio.ini` and push to `main`. The same **Release firmware** action publishes a release in the fork.
+3. On the ticker's settings page, under **Firmware → Update from**, type the fork as `owner/name` (or paste its GitHub link; forks of this repo are suggested as you type), then **Save to ticker**. The page checks that the fork has a release the ticker can install.
+
+After you change **Update from**, the ticker installs that project's latest release at its next check (press **Check now** to do it right away), even if its version number is lower than what it runs. From then on it updates from there like it does from here. To go back, clear the field (or pick the original) and save. The ticker remembers which project its firmware came from, so switching back reinstalls the original's latest release. The **Opening Bell on GitHub** section follows the project you picked. Pick only a project you trust: the ticker runs whatever it releases. A fork's firmware needs to be 0.4.12 or later for its own **Update from** setting to exist.
+
 **Manual.** Build with `pio run -e <env>`; the file lands at `.pio/build/<env>/firmware.bin`. On the settings page, use **Firmware → Update** to upload it. Tickers running firmware older than 0.4.2 have no automatic updates, so they need this once.
 
 ## Troubleshooting

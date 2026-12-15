@@ -448,6 +448,10 @@ body.drag-active { user-select: none; -webkit-user-select: none; }
       <div class="field" style="border-top:0;padding-top:0"><label for="autoUpdate">Install updates automatically
         <div class="hint">Checks GitHub for a new release every 6 hours, installs it and restarts (about 30 seconds).</div></label>
         <div class="ctl"><label class="switch"><input type="checkbox" id="autoUpdate"><span></span></label></div></div>
+      <div class="field"><label for="updateRepo">Update from
+        <div class="hint">The GitHub project the ticker gets its updates from: the original, or a fork of it (<code>owner/name</code>, or paste its GitHub link). After you change it, the ticker installs that project's latest release, even if its version number is lower. Pick only a project you trust: the ticker runs whatever it releases. <span id="updateRepoNote"></span></div></label>
+        <div class="ctl"><input type="text" id="updateRepo" list="forkList" placeholder="kravindrasc/Opening-bell-ticker" autocomplete="off" autocapitalize="off" spellcheck="false" style="min-width:220px"></div></div>
+      <datalist id="forkList"></datalist>
       <div class="field"><label>Updates<div class="hint" id="updateState">…</div></label>
         <div class="ctl"><button class="btn" id="checkUpdateBtn" type="button">Check now</button></div></div>
       <p class="hint">Or upload a <code>firmware.bin</code> yourself. The ticker restarts when it's done.</p>
@@ -459,14 +463,14 @@ body.drag-active { user-select: none; -webkit-user-select: none; }
     </div>
 
     <div class="subgroup" id="github">
-      <div class="sub-head"><h3>Opening Bell on GitHub</h3>
-        <a class="sub" href="https://github.com/kravindrasc/Opening-bell-ticker" target="_blank" rel="noopener">View on GitHub ↗</a></div>
+      <div class="sub-head"><h3 id="ghRepoName">Opening Bell on GitHub</h3>
+        <a class="sub" id="ghRepoLink" href="https://github.com/kravindrasc/Opening-bell-ticker" target="_blank" rel="noopener">View on GitHub ↗</a></div>
       <p class="hint" id="ghAbout" style="margin-top:0">The ticker's code, parts list, 3D-printable housing and releases.</p>
       <div class="field"><label>Latest release<div class="hint" id="ghRelease">Loading…</div></label>
         <div class="ctl"><a class="btn" id="ghReleaseLink" href="https://github.com/kravindrasc/Opening-bell-ticker/releases" target="_blank" rel="noopener">Release notes</a></div></div>
       <div class="field"><label>Recent changes<ul class="hint" id="ghCommits" style="padding-left:18px;margin:4px 0 0"></ul></label></div>
       <div class="field"><label>Project<div class="hint" id="ghStats">…</div></label>
-        <div class="ctl"><a class="btn" href="https://github.com/kravindrasc/Opening-bell-ticker/issues" target="_blank" rel="noopener">Report a problem</a></div></div>
+        <div class="ctl"><a class="btn" id="ghIssuesLink" href="https://github.com/kravindrasc/Opening-bell-ticker/issues" target="_blank" rel="noopener">Report a problem</a></div></div>
     </div>
   </section>
 </main>
@@ -876,6 +880,14 @@ $('scrollSpeed').addEventListener('input', () => {
 bindNumber('nightBrightness', 'nightBrightnessVal');
 ['nightStart', 'nightEnd', 'boldText'].forEach(id => $(id).addEventListener('change', () => { cfg[id] = Number($(id).value); dirty(); }));
 $('tz').addEventListener('change', () => { cfg.tz = $('tz').value; dirty(); });
+$('updateRepo').addEventListener('input', () => {
+  let r = $('updateRepo').value.trim().replace(/^https?:\/\/github\.com\//i, '').replace(/\.git$/, '').replace(/\/+$/, '');
+  cfg.updateRepo = r || ORIGINAL_REPO;
+  const ok = /^[\w.-]+\/[\w.-]+$/.test(cfg.updateRepo) && !cfg.updateRepo.includes('..');
+  $('updateRepoNote').textContent = ok ? '' : 'That doesn\'t look like owner/name.';
+  dirty();
+});
+$('updateRepo').addEventListener('change', checkUpdateRepo);
 $('bootMessage').addEventListener('input', () => {
   cfg.bootMessage = $('bootMessage').value.replace(/[^\x20-\x7e]/g, '').slice(0, 15); dirty();
 });
@@ -938,6 +950,8 @@ function fillForm() {
   $('tz').value = cfg.tz;
   $('hostname').value = cfg.hostname;
   $('bootMessage').value = cfg.bootMessage || '';
+  $('updateRepo').value = cfg.updateRepo === ORIGINAL_REPO ? '' : (cfg.updateRepo || '');
+  $('updateRepoNote').textContent = '';
   clockPicker.show(cfg.clockColor || '#FFFFFF');
   $('clockColorOn').checked = !!cfg.clockColorOn;
   $('clockSwatch').hidden = !cfg.clockColorOn;
@@ -958,6 +972,8 @@ function fillForm() {
 $('saveBtn').addEventListener('click', async () => {
   const body = { ...cfg };
   delete body.hasFinnhubKey;
+  delete body.updateFrom;  // (the ticker's own record of where its firmware came from)
+  const repoChanged = cfg.updateRepo !== saved.updateRepo;
   if ($('finnhubKey').value) body.finnhubKey = $('finnhubKey').value.trim();
   const hostChanged = cfg.hostname !== saved.hostname;
   try {
@@ -968,6 +984,7 @@ $('saveBtn').addEventListener('click', async () => {
     cfg = structuredClone(saved);
     fillForm();
     toast(hostChanged ? 'Saved — restart the ticker to use the new name' : 'Saved to ticker');
+    if (repoChanged) { ghLoaded = true; loadGitHub(); }
     setTimeout(refreshStatus, 4000);
   } catch { toast('Couldn\'t save — is the ticker still on?'); }
 });
@@ -1290,9 +1307,38 @@ function renderHoliday() {
 
 // ---------- GitHub ----------
 // Read straight from GitHub's public API by this page (the ticker isn't involved).
-const GH = 'https://api.github.com/repos/kravindrasc/Opening-bell-ticker';
+const ORIGINAL_REPO = 'kravindrasc/Opening-bell-ticker';
+const ghRepo = () => (cfg?.updateRepo || ORIGINAL_REPO);
+const ghApi = (repo = ghRepo()) => 'https://api.github.com/repos/' + repo;
 const ghDate = (s) => new Date(s).toLocaleDateString([], { month: 'short', day: 'numeric', year: 'numeric' });
+// The original project's forks, suggested in "Update from" (the original first).
+async function loadForks() {
+  try {
+    const forks = await fetch(ghApi(ORIGINAL_REPO) + '/forks?per_page=100&sort=newest').then(r => r.ok ? r.json() : []);
+    $('forkList').replaceChildren(...[ORIGINAL_REPO, ...forks.map(f => f.full_name)].map(n => el('option', { value: n })));
+  } catch {}
+}
+// After typing a project: say whether it has a release the ticker can install.
+async function checkUpdateRepo() {
+  const repo = cfg.updateRepo;
+  if (!/^[\w.-]+\/[\w.-]+$/.test(repo)) return;
+  $('updateRepoNote').textContent = 'Checking…';
+  try {
+    const r = await fetch(ghApi(repo) + '/releases/latest');
+    if (cfg.updateRepo !== repo) return;
+    if (r.status === 404) { $('updateRepoNote').textContent = `${repo} has no releases (or isn't public). Its owner needs to turn on GitHub Actions and push a version.`; return; }
+    const rel = await r.json();
+    const bin = (rel.assets || []).some(a => /^firmware-.*\.bin$/.test(a.name));
+    $('updateRepoNote').textContent = bin ? `Latest release: ${rel.tag_name}, ${ghDate(rel.published_at)}.` : `${rel.tag_name} has no firmware file for the ticker.`;
+  } catch { if (cfg.updateRepo === repo) $('updateRepoNote').textContent = 'Couldn\'t reach GitHub to check.'; }
+}
 async function loadGitHub() {
+  const R = ghRepo(), GH = ghApi(R), web = 'https://github.com/' + R;
+  $('ghRepoName').textContent = R === ORIGINAL_REPO ? 'Opening Bell on GitHub' : R + ' on GitHub';
+  $('ghRepoLink').href = web;
+  $('ghReleaseLink').href = web + '/releases';
+  $('ghIssuesLink').href = web + '/issues';
+  loadForks();
   try {
     const [repo, rel, commits] = await Promise.all([
       fetch(GH).then(r => r.ok ? r.json() : null),
