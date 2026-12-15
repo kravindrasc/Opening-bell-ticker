@@ -19,6 +19,7 @@ static String urlEncode(const String& s) {
 // it doesn't (it has moved on to the next session), the window starts at the first price.
 static void fillSpark(JsonObjectConst result, long openAt, long closeAt, StockQuote& q) {
   for (auto& v : q.spark) v = NAN;
+  for (auto& v : q.trend) v = NAN;
   q.hasSpark = false;
   JsonArrayConst ts = result["timestamp"];
   JsonArrayConst close = result["indicators"]["quote"][0]["close"];
@@ -30,12 +31,32 @@ static void fillSpark(JsonObjectConst result, long openAt, long closeAt, StockQu
   for (size_t i = 0; i < ts.size() && i < close.size(); i++) {
     if (!close[i].is<float>()) continue;  // Yahoo leaves gaps as null
     long t = ts[i] | 0L;
+    float v = close[i].as<float>();
+    // The last price in a column wins. The closing price is stamped at the close itself.
     int col = (int)((int64_t)(t - t0) * StockQuote::SPARK_COLS / len);
-    if (t == t0 + len) col = StockQuote::SPARK_COLS - 1;  // the closing price, stamped at the close
-    if (col < 0 || col >= StockQuote::SPARK_COLS) continue;
-    q.spark[col] = close[i].as<float>();  // last price in the column wins
-    q.hasSpark = true;
+    if (t == t0 + len) col = StockQuote::SPARK_COLS - 1;
+    if (col >= 0 && col < StockQuote::SPARK_COLS) { q.spark[col] = v; q.hasSpark = true; }
+    int tc = (int)((int64_t)(t - t0) * StockQuote::TREND_COLS / len);
+    if (t == t0 + len) tc = StockQuote::TREND_COLS - 1;
+    if (tc >= 0 && tc < StockQuote::TREND_COLS) q.trend[tc] = v;
   }
+}
+
+// A company's name as people say it: "NVIDIA Corporation" -> "NVIDIA", "Apple Inc." ->
+// "Apple". Legal endings are dropped (repeatedly: "Alphabet Inc. Class A" keeps its class).
+static String companyName(String n) {
+  n.trim();
+  static const char* const ENDINGS[] = {", Inc.", " Inc.", ", Inc", " Inc", " Incorporated", " Corporation",
+                                        " Corp.", " Corp", ", Ltd.", " Ltd.", " Ltd", " Limited", " plc", " PLC",
+                                        " N.V.", " S.A.", " SE", " AG", " Co., Ltd.", ","};
+  for (bool again = true; again;) {
+    again = false;
+    for (const char* e : ENDINGS) {
+      if (n.length() > strlen(e) + 1 && n.endsWith(e)) { n.remove(n.length() - strlen(e)); n.trim(); again = true; }
+    }
+  }
+  n.replace("&amp;", "&");
+  return n;
 }
 
 static bool fetchYahoo(const String& symbol, StockQuote& q) {
@@ -43,6 +64,8 @@ static bool fetchYahoo(const String& symbol, StockQuote& q) {
   JsonObject meta = filter["chart"]["result"][0]["meta"].to<JsonObject>();
   meta["regularMarketPrice"] = true;
   meta["chartPreviousClose"] = true;
+  meta["shortName"] = true;
+  meta["longName"] = true;
   meta["currentTradingPeriod"]["regular"]["start"] = true;
   meta["currentTradingPeriod"]["regular"]["end"] = true;
   // 5-minute prices for the sparkline (the same request, just a finer interval).
@@ -66,6 +89,9 @@ static bool fetchYahoo(const String& symbol, StockQuote& q) {
   q.changePct = prev ? (q.change / prev) * 100 : 0;
   q.marketOpen = now >= openAt && now < closeAt;
   q.ok = true;
+  String name = m["longName"] | "";
+  if (name.isEmpty()) name = m["shortName"] | "";
+  q.name = companyName(name);
   fillSpark(doc["chart"]["result"][0], openAt, closeAt, q);
   return true;
 }

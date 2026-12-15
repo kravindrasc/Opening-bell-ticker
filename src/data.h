@@ -8,6 +8,7 @@
 struct StockQuote {
   String symbol;
   String label;        // display name
+  String name;         // the company or index name, e.g. "NVIDIA" (Yahoo; blank if unknown)
   float price = 0;
   float change = 0;    // vs previous close
   float changePct = 0;
@@ -17,13 +18,17 @@ struct StockQuote {
   // of equal time, each holding the last price in it. NAN = no price yet (later in the day).
   static const int SPARK_COLS = 20;
   float spark[SPARK_COLS];
+  // The same session in finer steps, one per column of the "Indices trend" screen.
+  static const int TREND_COLS = 60;
+  float trend[TREND_COLS];
   bool hasSpark = false;  // false when the quote came from Finnhub (no intraday prices)
-  StockQuote() { for (auto& v : spark) v = NAN; }
+  StockQuote() { for (auto& v : spark) v = NAN; for (auto& v : trend) v = NAN; }
 };
 
 struct TeamLine {
   String id;
   String abbr;
+  String name;         // e.g. "San Francisco 49ers"
   String score;        // blank before the game
   String record;       // e.g. "8-3"
   String color;        // hex "0b2265" from ESPN (may be blank)

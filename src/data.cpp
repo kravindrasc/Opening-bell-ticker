@@ -69,6 +69,9 @@ static uint32_t refreshStocks() {
         if (p.symbol == item.symbol) { q = p; q.label = item.label; break; }
       }
     }
+    if (q.name.isEmpty()) {  // the backup source has no names: keep the one we had
+      for (auto& p : previous) if (p.symbol == item.symbol) q.name = p.name;
+    }
     if (!clockSet) q.marketOpen = true;
     anyOpen |= q.marketOpen;
     fresh.push_back(q);

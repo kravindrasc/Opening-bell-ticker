@@ -8,10 +8,38 @@
 
 // swap: the change row's slide from the percentage (0) to the dollar change (1), see
 // stockSwapDistance. Anything in between is part-way through the slide.
-void drawStock(const StockQuote& q, float swap = 0);
+// nameOffset: how far (pixels) the symbol has run toward its full name (see stockNameLap).
+// trendT: seconds since the stock landed. An index shown as "Indices trend" (stockTrendStyle)
+// draws its chart over the first TREND_DRAW_S, then the latest price flashes slowly; on a
+// stock's sparkline the latest price flashes from the start (0 = not landed yet, -1 = still).
+void drawStock(const StockQuote& q, float swap = 0, int nameOffset = 0, float trendT = -1);
+// "Indices trend": an index (a ^ symbol) drawn as a big chart of the session that draws
+// itself from left to right, with its name top-left and the change top-right. True when the
+// setting is on and there are intraday prices to draw (otherwise it looks like a stock).
+bool stockTrendStyle(const StockQuote& q);
+// A stock whose sparkline shows (the setting is on and there are intraday prices): its latest
+// price flashes, so it's redrawn while it's on screen.
+bool stockSparkShown(const StockQuote& q);
+// A stock shown side by side (settings.stockLayout 1; an index in Indices trend is drawn that
+// way instead).
+bool stockSideStyle(const StockQuote& q);
+// A stock whose screen has a chart that draws itself as it slides in (Indices trend, or side
+// by side with intraday prices), so it's redrawn while it slides in and while it's on screen.
+bool stockChartDraws(const StockQuote& q);
+static const float TREND_DRAW_S = 3.6f;     // how long an index trend's chart takes to draw
+static const float TREND_PULSE_S = 2.0f;    // one slow flash of the end point
+static const float TREND_TRAIL_S = 1.2f;    // a newly drawn column's glow fades over this
+static const float TREND_DELAY_S = 0.375f;  // from the start of the slide in to the start of the draw
 // How far (in pixels) a stock's change row slides when it swaps from the percentage to the
 // dollar change, so the caller can time the slide at the scroll speed.
 int stockSwapDistance(const StockQuote& q);
+// Full names ("Show full names"): the symbol runs left across its own spot, followed by the
+// name and then the symbol again, which comes to rest where it started. This is how far it
+// runs in all (pixels); 0 when the setting is off or there's no name worth showing.
+int stockNameLap(const StockQuote& q);
+// The same for a game: both teams' abbreviations run to their full names at once. The longer
+// of the two laps (the shorter one stops early).
+int gameNameLap(const Game& g);
 // Local time (12-hour) with AM/PM, and the date underneath. On a holiday it's decorated
 // (holidays.h); `animT` = seconds since the clock appeared, for the holiday's opening
 // animation (it plays for HOLIDAY_ANIM_MS; -1 = draw it still).
@@ -34,7 +62,7 @@ struct GameHighlight {
   enum Side : uint8_t { None, Away, Home } side = None;
   enum Style : uint8_t { Plain, Solid, ScoreYellow } style = Plain;
 };
-void drawGame(const Game& g, const GameHighlight& hl = GameHighlight());
+void drawGame(const Game& g, const GameHighlight& hl = GameHighlight(), int nameOffset = 0);
 // Boot screen: two centered lines and a loading bar along the bottom. The bar is a row
 // of dim white dots that brighten from left to right as `progress` goes from 0 to 1.
 void drawBootScreen(const String& l1, const String& l2, float progress, uint16_t color);

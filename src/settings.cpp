@@ -34,6 +34,10 @@ void settingsToJson(const Settings& s, JsonDocument& doc) {
   doc["stocksEnabled"] = s.stocksEnabled;
   doc["sparkline"] = s.sparkline;
   doc["changeSwap"] = s.changeSwap;
+  doc["stockNames"] = s.stockNames;
+  doc["indexStyle"] = s.indexStyle;
+  doc["stockLayout"] = s.stockLayout;
+  doc["teamNames"] = s.teamNames;
   doc["sportsEnabled"] = s.sportsEnabled;
   JsonArray order = doc["screenOrder"].to<JsonArray>();
   for (auto& k : s.screenOrder) order.add(k);
@@ -108,6 +112,10 @@ bool settingsFromJson(Settings& s, JsonVariantConst in) {
   if (in["stocksEnabled"].is<bool>()) s.stocksEnabled = in["stocksEnabled"];
   if (in["sparkline"].is<bool>()) s.sparkline = in["sparkline"];
   if (in["changeSwap"].is<bool>()) s.changeSwap = in["changeSwap"];
+  if (in["stockNames"].is<bool>()) s.stockNames = in["stockNames"];
+  if (in["indexStyle"].is<int>()) s.indexStyle = constrain(in["indexStyle"].as<int>(), 0, 1);
+  if (in["stockLayout"].is<int>()) s.stockLayout = constrain(in["stockLayout"].as<int>(), 0, 1);
+  if (in["teamNames"].is<bool>()) s.teamNames = in["teamNames"];
   if (in["sportsEnabled"].is<bool>()) s.sportsEnabled = in["sportsEnabled"];
   if (in["screenOrder"].is<JsonArrayConst>()) {
     // Keep the known kinds in the order given (once each), then add any that were left out.

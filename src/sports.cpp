@@ -42,6 +42,7 @@ static void readStatus(JsonVariantConst status, Game& g) {
 static void readCompetitor(JsonVariantConst c, TeamLine& t) {
   t.id = c["team"]["id"] | "";
   t.abbr = c["team"]["abbreviation"] | "";
+  t.name = c["team"]["displayName"] | "";
   t.color = c["team"]["color"] | "";
   t.altColor = c["team"]["alternateColor"] | "";
   t.score = c["score"] | "";
@@ -67,6 +68,7 @@ bool fetchScoreboard(const String& league, std::vector<Game>& out, const String&
   cp["score"] = true;
   cp["team"]["id"] = true;
   cp["team"]["abbreviation"] = true;
+  cp["team"]["displayName"] = true;
   cp["team"]["color"] = true;
   cp["team"]["alternateColor"] = true;
   cp["records"][0]["summary"] = true;

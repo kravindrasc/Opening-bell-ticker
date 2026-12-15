@@ -16,6 +16,9 @@ struct PreviewRequest {
   float dt = 0.05f;    // seconds between frames
   int n = 1;           // how many frames (at most PREVIEW_MAX_FRAMES)
   float leaving = -1;  // the globe: seconds since it started sliding out at `t` (-1 = it isn't)
+  float slide = 0;     // seconds the screen took to slide in: an index trend's chart starts
+                       // drawing as the slide begins, so at `t` it has been drawing t + slide
+                       // (t below 0: still sliding in)
   Settings look;       // the settings to draw with (only how things look is taken from it)
 };
 static const int PREVIEW_MAX_FRAMES = 90;

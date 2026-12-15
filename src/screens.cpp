@@ -59,20 +59,77 @@ static String fit(const String& s, int maxWidth, Font f) {
   return out;
 }
 
+// ---------- full names ----------
+// The marquee: "NVDA" -> "NVIDIA" -> "NVDA", running left at `offset` pixels, within columns
+// x0 to x1 - 1 (anything outside the window is left alone).
+static const int NAME_GAP = 12;
+static String squash(const String& s) {  // "S&P 500" and "S&P500" are the same name
+  String o;
+  for (char c : s) if (isalnum((unsigned char)c)) o += (char)toupper((unsigned char)c);
+  return o;
+}
+static int nameLap(const String& label, const String& name, Font f) {
+  if (name.isEmpty() || squash(name) == squash(label)) return 0;
+  return textWidth(label, f) + NAME_GAP + textWidth(name, f) + NAME_GAP;
+}
+static void drawNameRun(int x0, int x1, int y, const String& label, const String& name, int offset, uint16_t ink, Font f) {
+  int x = x0 - offset, wl = textWidth(label, f) + NAME_GAP;
+  textClipped(x, y, label, ink, f, x0, x1);
+  textClipped(x + wl, y, name, ink, f, x0, x1);
+  textClipped(x + wl + textWidth(name, f) + NAME_GAP, y, label, ink, f, x0, x1);
+}
+
 // ---------- stocks ----------
 // Rows: label y=2, price y=12, change y=22  (glyphs end at y=28)
 // Sparkline (when on): top-right corner, x=42..61, y=1..9.
 
 static const int SPARK_X = RIGHT - StockQuote::SPARK_COLS + 1, SPARK_Y = 1, SPARK_H = 9;
 
-// The session's prices, scaled to its own high and low so the shape always shows.
+// The prices so far (`src`, `srcN` of them, NAN where there's none yet), stretched across `n`
+// columns whatever the time of day: early in the session a few points fill the width just as
+// a whole day does. Between points the line runs straight; the latest price always lands in
+// the last column. False if there are no prices.
+static bool stretchPrices(const float* src, int srcN, int n, float* out) {
+  float pts[StockQuote::TREND_COLS];
+  int m = 0;
+  for (int i = 0; i < srcN && i < StockQuote::TREND_COLS; i++) if (!isnan(src[i])) pts[m++] = src[i];
+  if (m == 0) return false;
+  for (int j = 0; j < n; j++) {
+    float pos = m == 1 ? 0 : j * (m - 1) / (float)(n - 1);
+    int a = (int)pos, b = min(m - 1, a + 1);
+    out[j] = pts[a] + (pts[b] - pts[a]) * (pos - a);
+  }
+  return true;
+}
+
+// The latest price on a chart: a single pixel flashing slowly (one flash every TREND_PULSE_S,
+// `s` seconds in; in 16 steps per flash, so the settings page's previews can send each step
+// once). Green when the stock is up, red when it's down (gray if unchanged), lifted toward
+// white at its brightest so it stands out from the line it sits on, and nearly out at its
+// dimmest.
+static void pulseDot(int x0, int y0, const StockQuote& q, float s) {
+  float phase = floorf(fmodf(max(0.0f, s) / TREND_PULSE_S, 1.0f) * 16) / 16;
+  float k = 0.5f + 0.5f * cosf(2 * PI * phase);  // 1 = brightest
+  bool up = q.change > 0, down = q.change < 0;
+  float base[3] = {up ? 0.0f : down ? 255.0f : 150.0f, up ? 255.0f : down ? 40.0f : 150.0f, up ? 60.0f : down ? 30.0f : 150.0f};
+  float level = 0.12f + 0.88f * k, white = 0.45f * k;
+  pixel(x0, y0, rgb((base[0] + (255 - base[0]) * white) * level, (base[1] + (255 - base[1]) * white) * level,
+                    (base[2] + (255 - base[2]) * white) * level));
+}
+
+// The session's prices, stretched across its 20 columns (stretchPrices) and scaled to its own
+// high and low so the shape always shows.
 // Open market: a line in the day's color with a soft fill down to the bottom.
 // Closed market: a blue line (blue = closed, like the moon it replaces), no fill.
-// A dotted gray line marks the previous close when the price crossed it.
-static void drawSparkline(const StockQuote& q) {
+// A dotted gray line marks the previous close when the price crossed it. While the market is
+// open, the latest price flashes slowly in green or red (pulseDot), `t` seconds since the
+// stock appeared; while it's closed, the line is steady.
+static void drawSparkline(const StockQuote& q, float t) {
+  const int N = StockQuote::SPARK_COLS;
+  float pts[N];
+  if (!stretchPrices(q.spark, N, N, pts)) return;
   float lo = INFINITY, hi = -INFINITY;
-  for (float v : q.spark) if (!isnan(v)) { lo = min(lo, v); hi = max(hi, v); }
-  if (lo > hi) return;
+  for (float v : pts) { lo = min(lo, v); hi = max(hi, v); }
   if (hi - lo < 1e-6f) { lo -= 1; hi += 1; }  // flat: draw it across the middle
   auto yOf = [&](float v) { return SPARK_Y + SPARK_H - 1 - (int)lroundf((v - lo) / (hi - lo) * (SPARK_H - 1)); };
 
@@ -85,9 +142,8 @@ static void drawSparkline(const StockQuote& q) {
   uint16_t line = !q.marketOpen ? Colors::Blue : (q.change < 0 ? Colors::Red : Colors::Green);
   uint16_t fill = scaleColor(line, 0.3f);
   int prevY = -1;
-  for (int i = 0; i < StockQuote::SPARK_COLS; i++) {
-    if (isnan(q.spark[i])) continue;
-    int x = SPARK_X + i, y = yOf(q.spark[i]);
+  for (int i = 0; i < N; i++) {
+    int x = SPARK_X + i, y = yOf(pts[i]);
     if (q.marketOpen) {
       for (int yy = y + 1; yy < SPARK_Y + SPARK_H; yy++) pixel(x, yy, fill);
     }
@@ -96,6 +152,7 @@ static void drawSparkline(const StockQuote& q) {
     for (int yy = a; yy <= b; yy++) pixel(x, yy, line);
     prevY = y;
   }
+  if (q.marketOpen) pulseDot(RIGHT, prevY, q, t);
 }
 
 // The change row: the percentage, and the dollar change it can slide over to (points for an
@@ -117,10 +174,262 @@ static ChangeRow changeRow(const StockQuote& q) {
   return r;
 }
 
-void drawStock(const StockQuote& q, float swap) {
-  clear();
+static String stockLabel(const StockQuote& q) {
   String label = q.label.length() ? q.label : q.symbol;
   label.toUpperCase();
+  return label;
+}
+
+static Font sideLabelFont(const StockQuote& q);  // (the full-width sparkline's name font, below)
+int stockNameLap(const StockQuote& q) {
+  return settings.stockNames ? nameLap(stockLabel(q), q.name, sideLabelFont(q)) : 0;
+}
+
+// ---------- indices trend ----------
+// Top row: the name (left, y=1) and the change, signed (right). The chart fills the rest:
+// edge to edge (columns 0-63, down to the bottom row), the session so far stretched across it,
+// rows 11-31, scaled to the session's
+// high and low and the previous close (dotted gray), so it shows at a glance whether the
+// index is above or below where it closed yesterday. Green when it's up, red when it's down,
+// with a soft fill underneath; blue with a dim blue fill while the market is closed. While
+// it's open, a single pixel flashes slowly in the line's color at its tip, leading the line
+// while it draws itself and then on the latest price.
+static const int TREND_TOP = 11, TREND_BOTTOM = PANEL_H - 1;
+
+bool stockTrendStyle(const StockQuote& q) {
+  return settings.indexStyle == 1 && q.symbol.startsWith("^") && q.ok && q.hasSpark;
+}
+
+bool stockSparkShown(const StockQuote& q) {
+  return !stockTrendStyle(q) && settings.stockLayout == 0 && settings.sparkline && q.ok && q.hasSpark && q.marketOpen;  // (closed: nothing flashes)
+}
+
+// The trend screen's change, top-right: the percentage and the points it can slide over to
+// (like a stock's change row, with "% and $" on), both signed, in one font: the label's when
+// the label and the wider of the two fit across on every index shown this way, else the tiny
+// font, so all of them match. `field` is as wide as the
+// wider of the two; each sits at its right edge.
+struct TrendChange { String pct, points; Font f; int field; };
+static TrendChange trendChange(const StockQuote& q) {
+  TrendChange r;
+  const char* sign = q.change < 0 ? "-" : "+";
+  r.pct = String(sign) + String(fabsf(q.changePct), 2) + "%";
+  r.points = String(sign) + formatPrice(fabsf(q.change));
+  bool swaps = settings.changeSwap;
+  auto widest = [&](const String& pct, const String& points, Font f) {
+    return max(textWidth(pct, f), swaps ? textWidth(points, f) : 0);
+  };
+  // The same font on every index shown this way: the label's only if every one of them fits.
+  r.f = labelFont();
+  lockData();
+  for (auto& o : dataStore.stocks) {
+    if (!stockTrendStyle(o)) continue;
+    const char* sg = o.change < 0 ? "-" : "+";
+    String p = String(sg) + String(fabsf(o.changePct), 2) + "%", pts = String(sg) + formatPrice(fabsf(o.change));
+    if (textWidth(stockLabel(o), r.f) + 4 + widest(p, pts, r.f) > WIDTH) { r.f = Font::Tiny; break; }
+  }
+  unlockData();
+  if (textWidth(stockLabel(q), r.f) + 4 + widest(r.pct, r.points, r.f) > WIDTH) r.f = Font::Tiny;  // (this one, too)
+  r.field = widest(r.pct, r.points, r.f);
+  return r;
+}
+
+static void drawTrendChart(const StockQuote& q, float trendT, int top, int bottom);
+
+static void drawIndexTrend(const StockQuote& q, float swap, int nameOffset, float trendT) {
+  clear();
+  String label = stockLabel(q);
+  uint16_t c = q.change > 0 ? Colors::Green : (q.change < 0 ? Colors::Red : Colors::Gray);
+
+  // The change: the percentage, sliding over to the points and back during the turn when
+  // "% and $" is on. Both slide left together inside their field: the percentage out of its
+  // left edge, the points in at its right.
+  TrendChange tc = trendChange(q);
+  int cx = RIGHT + 1 - tc.field, cy = tc.f == Font::Tiny ? 2 : 1;
+  rollSign(q.change < 0 ? -1 : 1);
+  if (swap <= 0) {
+    text(RIGHT + 1 - textWidth(tc.pct, tc.f), cy, tc.pct, c, tc.f);
+  } else {
+    int dist = tc.field + SWAP_GAP;
+    int shift = swap >= 1 ? dist : (int)lroundf(swap * dist);
+    if (shift < dist) text(RIGHT + 1 - textWidth(tc.pct, tc.f) - shift, cy, tc.pct, c, tc.f);
+    text(RIGHT + 1 - textWidth(tc.points, tc.f) - shift + dist, cy, tc.points, c, tc.f);
+    fillRect(0, 0, cx, 10, 0);  // outside the field (the label is drawn after this)
+    fillRect(RIGHT + 1, 0, PANEL_W - RIGHT - 1, 10, 0);
+  }
+  rollSign(1);
+  int labelMax = cx - 3 - LEFT;
+  int lap = stockNameLap(q);
+  if (lap > 0 && nameOffset > 0 && nameOffset < lap) {
+    drawNameRun(LEFT, LEFT + labelMax, 1, label, q.name, nameOffset, Colors::White, labelFont());
+  } else {
+    Font f = fitting(label, labelMax, labelFont());
+    text(LEFT, 1, fit(label, labelMax, f), Colors::White, f);
+  }
+
+  drawTrendChart(q, trendT, TREND_TOP, TREND_BOTTOM);
+}
+
+// A chart of the session from `top` to `bottom`, edge to edge, that draws itself `trendT`
+// seconds after its screen started sliding in (-1 = drawn and still): see the "Indices trend"
+// notes above. Used by Indices trend and by stocks laid out side by side.
+static void drawTrendChart(const StockQuote& q, float trendT, int TREND_TOP, int TREND_BOTTOM) {
+  uint16_t c = q.change > 0 ? Colors::Green : (q.change < 0 ? Colors::Red : Colors::Gray);
+  const int N = PANEL_W;  // the chart runs to the panel's edges
+  float prevClose = q.price - q.change;
+  float lo = prevClose, hi = prevClose;
+  for (float v : q.trend) if (!isnan(v)) { lo = min(lo, v); hi = max(hi, v); }
+  if (hi - lo < 1e-6f) { lo -= 1; hi += 1; }
+  auto yOf = [&](float v) { return TREND_BOTTOM - (int)lroundf((v - lo) / (hi - lo) * (TREND_BOTTOM - TREND_TOP)); };
+
+  int baseY = yOf(prevClose);
+  for (int x = 0; x < PANEL_W; x += 2) pixel(x, baseY, Colors::DimGray);
+
+  // The prices so far, stretched across the full width (stretchPrices).
+  float line[N];
+  if (!stretchPrices(q.trend, StockQuote::TREND_COLS, N, line)) return;
+
+  // How much of it is drawn: the full width over TREND_DRAW_S along an ease shaped like a CSS
+  // cubic-bezier(0.45, 0, 0.2, 1): a gentle start, a sweep across, then a long, steadily
+  // slowing tail that glides onto the latest price (no sudden stop). The bezier is solved by
+  // bisection on its parameter: `along` gives how far it's drawn at a time, `when` the time a
+  // given amount was drawn (for the trail below).
+  auto bz = [](float s, float p1, float p2) { float r = 1 - s; return 3 * r * r * s * p1 + 3 * r * s * s * p2 + s * s * s; };
+  const float X1 = 0.45f, Y1 = 0, X2 = 0.2f, Y2 = 1;
+  auto solve = [&](float target, bool byTime) {  // the bezier's parameter where x (or y) = target
+    float lo = 0, hi = 1;
+    for (int k = 0; k < 18; k++) {
+      float m = (lo + hi) / 2;
+      if ((byTime ? bz(m, X1, X2) : bz(m, Y1, Y2)) < target) lo = m; else hi = m;
+    }
+    return (lo + hi) / 2;
+  };
+  // The draw starts TREND_DELAY_S after the index starts sliding in; dt is the time since.
+  float dt = trendT < 0 ? -1 : trendT - TREND_DELAY_S;
+  float u = trendT < 0 ? 1 : constrain(dt / TREND_DRAW_S, 0.0f, 1.0f);
+  float drawn = u >= 1 ? N : bz(solve(u, true), Y1, Y2) * N;
+  // While the market is closed the chart turns blue (blue = closed, like the small sparkline),
+  // with a dim blue fill, and nothing flashes.
+  uint16_t lineC = q.marketOpen ? c : Colors::Blue;
+  uint16_t fill = scaleColor(lineC, q.marketOpen ? 0.28f : 0.3f);
+  // A bright trail: each column is drawn very bright (the line lifted a little toward white, the fill
+  // much stronger) and fades to its usual brightness over TREND_TRAIL_S after it's drawn, so
+  // the leading part of the line glows and the glow follows the tip across.
+  auto unpack = [](uint16_t v, float* o) {
+    o[0] = ((v >> 11) & 31) * 255 / 31.0f; o[1] = ((v >> 5) & 63) * 255 / 63.0f; o[2] = (v & 31) * 255 / 31.0f;
+  };
+  float lineRGB[3], fillRGB[3], hotLine[3], hotFill[3];
+  unpack(lineC, lineRGB);
+  unpack(fill, fillRGB);
+  for (int k = 0; k < 3; k++) {
+    hotLine[k] = lineRGB[k] + (255 - lineRGB[k]) * 0.3f;  // (more would turn red pink)
+    hotFill[k] = lineRGB[k] * 0.75f;
+  }
+  auto mix = [](const float* a, const float* b, float k, float level) {
+    return rgb((a[0] + (b[0] - a[0]) * k) * level, (a[1] + (b[1] - a[1]) * k) * level, (a[2] + (b[2] - a[2]) * k) * level);
+  };
+  // The column being revealed fades in as it goes (it's that far drawn), so the slow start
+  // and finish still move smoothly rather than waiting a whole column at a time.
+  int prevY = -1, lastX = -1, lastY = -1;
+  for (int i = 0; i < N && i < drawn; i++) {
+    float f = min(1.0f, drawn - i);
+    float heat = 0;  // 1 = just drawn (brightest), 0 = settled
+    if (trendT >= 0 && dt < TREND_DRAW_S + TREND_TRAIL_S) {
+      float doneAt = (i + 1 >= N) ? 1 : bz(solve((i + 1) / (float)N, false), X1, X2);  // when it was fully drawn
+      float age = f < 1 ? 0 : max(0.0f, dt - doneAt * TREND_DRAW_S);
+      heat = 1 - smootherstep(age / TREND_TRAIL_S);
+    }
+    uint16_t lc = mix(lineRGB, hotLine, heat, f), fc = mix(fillRGB, hotFill, heat, f);
+    int x = i, y = yOf(line[i]);
+    for (int yy = y + 1; yy <= TREND_BOTTOM; yy++) pixel(x, yy, fc);
+    int a = prevY < 0 ? y : min(y, prevY), b = prevY < 0 ? y : max(y, prevY);
+    for (int yy = a; yy <= b; yy++) pixel(x, yy, lc);
+    prevY = y;
+    if (f >= 1) { lastX = x; lastY = y; }
+  }
+  // The tip flashes slowly in green or red from the start, and carries on flashing on the
+  // latest price once it's drawn (the same flash all along, timed from when it landed).
+  if (lastX < 0 || !q.marketOpen) return;
+  pulseDot(lastX, lastY, q, trendT < 0 ? 0 : trendT);
+}
+
+// ---------- stocks with a full-width sparkline ----------
+// Top row (y=1): the name (left) and the price (right). Under it, right-aligned under the
+// price: the change, signed, in the tiny font (y=10). The rest (rows 17-31) is a sparkline of
+// the session, edge to edge, that draws itself like Indices trend's. The change slides over to
+// the dollar change (points for an index) and back when "% and $" is on.
+static const int SIDE_CHANGE_Y = 10, SIDE_CHART_TOP = 17;
+
+bool stockSideStyle(const StockQuote& q) { return !stockTrendStyle(q) && settings.sparkline && settings.stockLayout == 1; }
+
+// The top row's pieces: the price in the number font (bold falls back to regular), and the
+// name in the label's font with whatever room is left (2px apart). When the name doesn't fit:
+// a price over 1,000 drops its cents (6,939), then the name goes tiny, then a price over 100
+// drops its cents, then the price goes tiny too.
+struct SideRow { String price, pct, dollars; Font pf, lf; int labelRoom, field; };
+static SideRow sideRow(const StockQuote& q) {
+  SideRow r;
+  const char* sign = q.change < 0 ? "-" : "+";
+  r.pct = String(sign) + String(fabsf(q.changePct), 2) + "%";
+  r.dollars = String(sign) + (q.symbol.startsWith("^") ? "" : "$") + formatPrice(fabsf(q.change));
+  r.field = max(textWidth(r.pct, Font::Tiny), settings.changeSwap ? textWidth(r.dollars, Font::Tiny) : 0);
+
+  String label = stockLabel(q);
+  r.price = formatPrice(q.price);
+  r.pf = fitting(r.price, WIDTH, numberFont());
+  auto room = [&] { return WIDTH - textWidth(r.price, r.pf) - 2; };
+  auto fits = [&] { return textWidth(label, r.lf) <= room(); };
+  r.lf = fitting(label, room(), labelFont());
+  if (!fits() && q.price >= 1000) r.price = withCommas(lroundf(q.price));
+  if (!fits()) r.lf = Font::Tiny;
+  if (!fits() && q.price >= 100) r.price = withCommas(lroundf(q.price));
+  if (!fits()) r.pf = Font::Tiny;
+  r.labelRoom = max(0, room());
+  return r;
+}
+
+static void drawStockSide(const StockQuote& q, float swap, int nameOffset, float trendT) {
+  clear();
+  String label = stockLabel(q);
+  SideRow r = sideRow(q);
+  int ly = r.lf == Font::Tiny ? 2 : 1;  // (tiny text sits level with the bottom of the price)
+  int lap = stockNameLap(q);
+  if (lap > 0 && nameOffset > 0 && nameOffset < lap) {
+    drawNameRun(LEFT, LEFT + r.labelRoom - 1, ly, label, q.name, nameOffset, Colors::White, r.lf);
+  } else {
+    text(LEFT, ly, fit(label, r.labelRoom, r.lf), Colors::White, r.lf);
+  }
+  if (!q.ok) {
+    text(LEFT, 13, "loading...", Colors::DimGray, Font::Tiny);
+    return;
+  }
+  text(RIGHT + 1 - textWidth(r.price, r.pf), r.pf == Font::Tiny ? 2 : 1, r.price, Colors::White, r.pf);
+
+  uint16_t c = q.change > 0 ? Colors::Green : (q.change < 0 ? Colors::Red : Colors::Gray);
+  int cx = RIGHT + 1 - r.field, cy = SIDE_CHANGE_Y;
+  rollSign(q.change < 0 ? -1 : 1);
+  if (swap <= 0) {
+    text(RIGHT + 1 - textWidth(r.pct, Font::Tiny), cy, r.pct, c, Font::Tiny);
+  } else {
+    int dist = r.field + SWAP_GAP;
+    int shift = swap >= 1 ? dist : (int)lroundf(swap * dist);
+    if (shift < dist) text(RIGHT + 1 - textWidth(r.pct, Font::Tiny) - shift, cy, r.pct, c, Font::Tiny);
+    text(RIGHT + 1 - textWidth(r.dollars, Font::Tiny) - shift + dist, cy, r.dollars, c, Font::Tiny);
+    fillRect(0, cy, cx, 6, 0);  // outside the field
+    fillRect(RIGHT + 1, cy, PANEL_W - RIGHT - 1, 6, 0);
+  }
+  rollSign(1);
+
+  if (q.hasSpark) drawTrendChart(q, trendT, SIDE_CHART_TOP, PANEL_H - 1);
+}
+
+static Font sideLabelFont(const StockQuote& q) { return stockSideStyle(q) ? sideRow(q).lf : labelFont(); }
+
+void drawStock(const StockQuote& q, float swap, int nameOffset, float trendT) {
+  if (stockTrendStyle(q)) { drawIndexTrend(q, swap, nameOffset, trendT); return; }
+  if (stockSideStyle(q)) { drawStockSide(q, swap, nameOffset, trendT); return; }
+  clear();
+  String label = stockLabel(q);
 
   // Top-right corner: the sparkline when it's on (blue while the market is closed);
   // otherwise a blue crescent moon while the market is closed.
@@ -128,8 +437,13 @@ void drawStock(const StockQuote& q, float swap) {
   bool showMoon = !spark && q.ok && !q.marketOpen;
   int labelMax = spark ? SPARK_X - 3 - LEFT : (showMoon ? WIDTH - 5 - 2 : WIDTH);
   Font lf = fitting(label, labelMax, labelFont());
-  text(LEFT, 2, fit(label, labelMax, lf), Colors::White, lf);
-  if (spark) drawSparkline(q);
+  int lap = stockNameLap(q);
+  if (lap > 0 && nameOffset > 0 && nameOffset < lap) {
+    drawNameRun(LEFT, LEFT + labelMax, 2, label, q.name, nameOffset, Colors::White, labelFont());
+  } else {
+    text(LEFT, 2, fit(label, labelMax, lf), Colors::White, lf);
+  }
+  if (spark) drawSparkline(q, trendT < 0 ? 0 : trendT);
   if (showMoon) moon(RIGHT - 4, 2, Colors::Blue);
 
   if (!q.ok) {
@@ -166,7 +480,12 @@ void drawStock(const StockQuote& q, float swap) {
   else triangleDown(LEFT, 23, c);
 }
 
-int stockSwapDistance(const StockQuote& q) { return changeRow(q).field + SWAP_GAP; }
+int stockSwapDistance(const StockQuote& q) {
+  int field = stockTrendStyle(q) ? trendChange(q).field : stockSideStyle(q) ? sideRow(q).field : changeRow(q).field;
+  return field + SWAP_GAP;
+}
+
+bool stockChartDraws(const StockQuote& q) { return stockTrendStyle(q) || (stockSideStyle(q) && q.ok && q.hasSpark); }
 
 // ---------- clock ----------
 // ---------- holiday decorations ----------
@@ -748,7 +1067,12 @@ static void drawIcon(int x, int y, const Icon& icon) {
 
 // ---------- game rows ----------
 
-static void drawTeamRow(int y, const TeamLine& t, const TeamLine& other, const Game& g, GameHighlight::Style style) {
+int gameNameLap(const Game& g) {
+  if (!settings.teamNames) return 0;
+  return max(nameLap(g.away.abbr, g.away.name, labelFont()), nameLap(g.home.abbr, g.home.name, labelFont()));
+}
+
+static void drawTeamRow(int y, const TeamLine& t, const TeamLine& other, const Game& g, GameHighlight::Style style, int nameOffset) {
   uint16_t ink = Colors::White;
   uint16_t team = teamColor(t.color, t.altColor);
   if (style == GameHighlight::Solid) {
@@ -758,9 +1082,17 @@ static void drawTeamRow(int y, const TeamLine& t, const TeamLine& other, const G
     fillRect(LEFT, y, 2, 7, team);
   }
   int abbrX = LEFT + 4;
-  text(abbrX, y, t.abbr, ink, labelFont());
+  // Full names: the abbreviation runs across the space left of the score (or record).
+  int lap = settings.teamNames ? nameLap(t.abbr, t.name, labelFont()) : 0;
+  bool running = lap > 0 && nameOffset > 0 && nameOffset < lap;
+  if (running) {
+    int right = g.state == "pre" ? RIGHT + 1 - textWidth(t.record, Font::Tiny) : RIGHT + 1 - textWidth(t.score, numberFont());
+    drawNameRun(abbrX, right - 2, y, t.abbr, t.name, nameOffset, ink, labelFont());
+  } else {
+    text(abbrX, y, t.abbr, ink, labelFont());
+  }
 
-  if (g.sport == Sport::Football && g.state == "in" && t.hasBall) {
+  if (!running && g.sport == Sport::Football && g.state == "in" && t.hasBall) {
     int x = abbrX + textWidth(t.abbr, labelFont()) + 2;
     fillRect(x, y + 3, 3, 2, style == GameHighlight::Solid ? 0 : Colors::Amber);  // has possession
   }
@@ -788,7 +1120,7 @@ static void drawBases(const Game& g) {
   }
 }
 
-void drawGame(const Game& g, const GameHighlight& hl) {
+void drawGame(const Game& g, const GameHighlight& hl, int nameOffset) {
   clear();
   bool live = g.state == "in";
   bool footballDetail = live && g.sport == Sport::Football && g.downDistance.length();
@@ -797,8 +1129,8 @@ void drawGame(const Game& g, const GameHighlight& hl) {
   // Without a bottom detail line, drop the three rows down so the screen is vertically centered.
   int dy = (footballDetail || baseballDetail || tvDetail) ? 0 : 3;
 
-  drawTeamRow(1 + dy, g.away, g.home, g, hl.side == GameHighlight::Away ? hl.style : GameHighlight::Plain);
-  drawTeamRow(9 + dy, g.home, g.away, g, hl.side == GameHighlight::Home ? hl.style : GameHighlight::Plain);
+  drawTeamRow(1 + dy, g.away, g.home, g, hl.side == GameHighlight::Away ? hl.style : GameHighlight::Plain, nameOffset);
+  drawTeamRow(9 + dy, g.home, g.away, g, hl.side == GameHighlight::Home ? hl.style : GameHighlight::Plain, nameOffset);
 
   // Status row: clock / start time / FINAL, with the sport icon at the right end.
   // Live baseball has the bases diamond there instead (which says "baseball" on its own).

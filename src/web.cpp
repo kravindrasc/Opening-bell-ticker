@@ -220,7 +220,7 @@ static void handleBrightness() {
 }
 
 // Frames of one screen for the settings page's previews (preview.h). Body:
-//   {"key": "AAPL", "game": false, "t": 0, "dt": 0.05, "n": 20, "leaving": -1,
+//   {"key": "AAPL", "game": false, "t": 0, "dt": 0.05, "n": 20, "leaving": -1, "slide": 0,
 //    "look": {...settings, as in /api/config...}}
 // Answer: binary, see previewRender.
 static void handlePreview() {
@@ -236,6 +236,7 @@ static void handlePreview() {
   req.dt = in["dt"] | 0.05f;
   req.n = in["n"] | 1;
   req.leaving = in["leaving"] | -1.0f;
+  req.slide = in["slide"] | 0.0f;
   lockData();
   req.look = settings;
   unlockData();

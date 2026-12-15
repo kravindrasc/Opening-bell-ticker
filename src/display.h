@@ -62,6 +62,20 @@ void dimCanvas(Canvas* c, uint8_t brightness);
 // alternating halves.
 void drawBorder(Canvas* c, int phase, uint16_t color);
 
+// ---------- easing: how things start and stop moving ----------
+// 0-1 -> 0-1 with no jolt at either end (speed and acceleration both start and end at 0).
+// Every slide uses it: screens changing, the dollar change, rolling numbers.
+inline float smootherstep(float t) {
+  t = t < 0 ? 0 : (t > 1 ? 1 : t);
+  return t * t * t * (t * (6 * t - 15) + 10);
+}
+// A long run at a steady speed that eases in and out: it speeds up smoothly over `rampMs`,
+// runs at `speed` (pixels a second), and slows down smoothly over the last `rampMs`, so a
+// marquee or the movers tape stays readable at an even pace in the middle. How far it's
+// gone `ms` in (0 to `dist`), and how long the whole run takes.
+float easedRun(float ms, float dist, float speed, float rampMs);
+float easedRunMs(float dist, float speed, float rampMs);
+
 uint16_t rgb(uint8_t r, uint8_t g, uint8_t b);
 uint16_t scaleColor(uint16_t c, float f);  // the same color at f (0-1) of its brightness
 // ESPN team colors are often very dark (navy, black) and vanish on LEDs; this brightens them.
@@ -77,6 +91,9 @@ int textWidth(const String& s, Font f);
 void text(int x, int y, const String& s, uint16_t color, Font f = Font::Normal);
 void textRight(int xRight, int y, const String& s, uint16_t color, Font f = Font::Normal);
 void textCenter(int y, const String& s, uint16_t color, Font f = Font::Normal);
+// The same as text(), but only columns clipX0 to clipX1 - 1 are drawn (a marquee's window).
+// Any color works, black included (knocked-out text). Not remembered for rolling numbers.
+void textClipped(int x, int y, const String& s, uint16_t color, Font f, int clipX0, int clipX1);
 void fillRect(int x, int y, int w, int h, uint16_t color);
 void drawRect(int x, int y, int w, int h, uint16_t color);
 void pixel(int x, int y, uint16_t color);

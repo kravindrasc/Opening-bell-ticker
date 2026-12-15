@@ -36,6 +36,23 @@ static void recordRun(int x, int y, const String& s, uint8_t font) {
   if (digit) numberRuns[canvas].push_back({(int16_t)x, (int16_t)y, font, forcedDir, valueSign, s});
 }
 
+// The speed rises along half a cosine over the ramp (so it starts from 0 with no jolt), holds,
+// and falls the same way. A run too short for two full ramps uses shorter ones.
+static float rampFor(float dist, float speed, float rampMs) { return min(rampMs, dist / speed * 1000.0f); }
+float easedRunMs(float dist, float speed, float rampMs) {
+  if (dist <= 0 || speed <= 0) return 0;
+  return dist / speed * 1000.0f + rampFor(dist, speed, rampMs);
+}
+float easedRun(float ms, float dist, float speed, float rampMs) {
+  if (dist <= 0 || speed <= 0 || ms <= 0) return 0;
+  float r = rampFor(dist, speed, rampMs), total = easedRunMs(dist, speed, rampMs), v = speed / 1000.0f;
+  if (ms >= total) return dist;
+  auto rampPart = [&](float t) { return v / 2 * (t - r / PI * sinf(PI * t / r)); };  // distance t into a ramp
+  if (ms < r) return rampPart(ms);
+  if (ms > total - r) return dist - rampPart(total - ms);
+  return v * r / 2 + v * (ms - r);
+}
+
 uint16_t rgb(uint8_t r, uint8_t g, uint8_t b) {
   return ((r & 0xF8) << 8) | ((g & 0xFC) << 3) | (b >> 3);
 }
@@ -256,9 +273,8 @@ int textWidth(const String& s, Font f) {
   return s.length() ? w - (tinyAdvance(s[s.length() - 1]) - tinyInk(s[s.length() - 1])) : 0;
 }
 
-void text(int x, int y, const String& s, uint16_t color, Font f) {
-  color = tinted(color);
-  recordRun(x, y, s, f == Font::Bold ? RF_Bold : f == Font::Tiny ? RF_Tiny : RF_Normal);
+// Draws into the current target, as is: no tint, nothing remembered.
+static void rawText(int x, int y, const String& s, uint16_t color, Font f) {
   if (f == Font::Bold) {
     canvas->setFont(nullptr);
     for (size_t i = 0; i < s.length(); i++) {
@@ -274,6 +290,25 @@ void text(int x, int y, const String& s, uint16_t color, Font f) {
   // The built-in font positions from the top-left; TomThumb from the baseline.
   canvas->setCursor(x, f == Font::Tiny ? y + 5 : y);
   canvas->print(s);
+}
+
+void text(int x, int y, const String& s, uint16_t color, Font f) {
+  recordRun(x, y, s, f == Font::Bold ? RF_Bold : f == Font::Tiny ? RF_Tiny : RF_Normal);
+  rawText(x, y, s, tinted(color), f);
+}
+
+void textClipped(int x, int y, const String& s, uint16_t color, Font f, int clipX0, int clipX1) {
+  // Drawn white on black in a strip of its own first, then copied wherever it's white.
+  static Canvas* strip = [] { Canvas* c = new Canvas(PANEL_W, 10); c->setTextWrap(false); return c; }();
+  Canvas* target = canvas;
+  canvas = strip;
+  strip->fillScreen(0);
+  rawText(x, 0, s, 0xFFFF, f);
+  canvas = target;
+  color = tinted(color);
+  for (int yy = 0; yy < 10; yy++)
+    for (int xx = max(0, clipX0); xx < min(PANEL_W, clipX1); xx++)
+      if (strip->getPixel(xx, yy) == 0xFFFF) canvas->drawPixel(xx, y + yy, color);
 }
 
 void textRight(int xRight, int y, const String& s, uint16_t color, Font f) {
@@ -437,7 +472,7 @@ void presentRoll(Canvas* from, Canvas* to, uint32_t durationMs) {
   for (;;) {
     float t = (millis() - start) / (float)durationMs;
     if (t >= 1.0f) break;
-    float eased = 0.5f - 0.5f * cosf(PI * t);  // gentle start and finish
+    float eased = smootherstep(t);  // gentle start and finish
     int step = (int)(eased * 1000);
     if (step != shown) {
       shown = step;

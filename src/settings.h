@@ -25,6 +25,12 @@ struct Settings {
   bool stocksEnabled = true;
   bool sparkline = true;         // stock screens: a chart of the session in the top-right corner
   bool changeSwap = false;       // stock screens: the change slides from the percentage to the dollar amount
+  uint8_t stockLayout = 0;       // stocks, with the sparkline on: 0 = small sparkline (name, price, change
+                                 // stacked, the sparkline in the corner), 1 = full-width sparkline (price and
+                                 // change on one row, a full-width self-drawing sparkline along the bottom)
+  uint8_t indexStyle = 0;        // indices (^ symbols): 0 = like a stock, 1 = "Indices trend" (a big self-drawing chart)
+  bool stockNames = false;       // stock screens: the symbol runs across to the full name and back
+  bool teamNames = false;        // game screens: each team's abbreviation runs across to its full name and back
   bool sportsEnabled = true;
   bool clockEnabled = true;      // clock screen, once per rotation
   bool clockColorOn = false;       // "Custom color": off = the usual white clock

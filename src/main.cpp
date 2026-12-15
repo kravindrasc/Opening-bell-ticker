@@ -42,22 +42,44 @@ struct Card {
 // The current and next slides are drawn into their own canvases first, then slid across.
 enum class Phase { Boot, Hold, Scroll };
 static const int SLIDE_GAP = 4;  // blank columns between slides while scrolling
-// Slides to and from the globe take this much longer, eased more gently (smootherstep: it
-// starts and stops with no jolt), so the turning globe doesn't look rushed. Its top speed is
-// still a little below an ordinary slide's.
+// Every slide between screens is eased with smootherstep (display.h): it starts and stops
+// with no jolt. That takes this much longer than the scroll speed alone would, so the top
+// speed in the middle stays about where a plain eased slide had it. Slides to and from the
+// globe take longer still, so the turning globe doesn't look rushed.
+static const float SLIDE_STRETCH = 1.15f;
 static const float GLOBE_SLIDE_STRETCH = 1.3f;
+// Long runs (the movers tape, a full name) speed up and slow down over this long at each end.
+static const float TAPE_RAMP_MS = 1000, NAME_RAMP_MS = 700;
 static const uint32_t ROLL_MS = 400;  // how long a changed number takes to roll into place
 // The holiday clock's opening animation: seconds since the clock appeared, -1 once it's done
 // (drawn still). 0 while another card shows, so a clock scrolling in shows the first frame.
 static float clockAnimT = 0;
+// Indices trend: seconds since the index on screen (trendKey) started sliding in (or appeared,
+// when it didn't slide): its chart draws itself, then its end point flashes. Any other index
+// is drawn with an empty chart. trendStartMs is when that clock started; trendFromSlide says
+// it started with the slide, so the hold that follows carries it on rather than restarting.
+static float trendT = 0;
+static String trendKey;
+static uint32_t trendStartMs = 0;
+static bool trendFromSlide = false;
 // The movers tape: how far it has moved (pixels) and the length of one lap (from the last draw).
 static float moversOffset = 0;
 // Stocks with "show the dollar change too": how far the change row has slid from the
 // percentage (0) to the dollar change (1), and which stock that belongs to. Every other
 // card, including a stock about to scroll in, is drawn showing its percentage.
+// Full names: how far the symbol (or both teams' abbreviations) has run toward the name, in
+// pixels, for the same card (changeSwapKey).
 static float changeSwap = 0;
-static String changeSwapKey;
+static int nameOffset = 0;
+// The movers tape's laps in a turn: at least one, and at least the hold time's worth.
 static int moversLap = 0;
+static uint32_t tapeFor = 0;   // the turn (phaseStart) tapeAlone was worked out for
+static bool tapeAlone = false;  // the tape is the only screen: it runs on without easing
+static int tapeLaps(uint32_t holdMs, int speed) {
+  uint32_t lapMs = max<uint32_t>(1, (uint32_t)moversLap * 1000 / speed);
+  return max<uint32_t>(1, (holdMs + lapMs - 1) / lapMs);
+}
+static String changeSwapKey;
 // The globe (World markets, style Globe): seconds since it appeared. 0 while another card
 // shows, so a globe scrolling in shows its first frame.
 static float globeT = 0;
@@ -168,9 +190,34 @@ static uint8_t targetBrightness();
 // dollar change sharing the rest equally, so it never moves while screens change.
 static float swapAt(float ms, uint32_t holdMs, int speed, int swapDist) {
   float span = holdMs * 0.70f;                                    // between the two buffers
-  float slideMs = min(swapDist * 1000.0f / speed, span * 0.5f);
+  float slideMs = min(swapDist * 1000.0f / speed * SLIDE_STRETCH, span * 0.5f);
   float start = holdMs * 0.5f - slideMs / 2;                      // centred in the hold
-  return constrain((ms - start) / slideMs, 0.0f, 1.0f);
+  return smootherstep((ms - start) / slideMs);                    // eased like a screen slide
+}
+
+// A stock's or game's turn on screen, with full names and/or the dollar change on:
+//   1 s still | the name runs across and back, at the scroll speed (easing in and out:
+//   easedRun) | the swap (swapAt) in the rest
+// The turn grows to fit: the name gets 1.5 s after it settles, and the swap at least 3 s plus
+// its slide. `nameLap` / `swapDist` = 0 when that part is off.
+struct TurnLook { int nameOffset = 0; float swap = 0; uint32_t holdMs = 0; };
+static const uint32_t NAME_DELAY_MS = 1000, NAME_AFTER_MS = 1500, SWAP_MIN_MS = 3000;
+static TurnLook turnAt(float ms, uint32_t holdMs, int speed, int nameLap, int swapDist) {
+  TurnLook r;
+  r.holdMs = holdMs;
+  float nameEnd = 0;
+  if (nameLap > 0) {
+    r.nameOffset = (int)lroundf(easedRun(ms - NAME_DELAY_MS, nameLap, speed, NAME_RAMP_MS));
+    nameEnd = NAME_DELAY_MS + easedRunMs(nameLap, speed, NAME_RAMP_MS);
+    r.holdMs = max<uint32_t>(holdMs, (uint32_t)(nameEnd + NAME_AFTER_MS));
+  }
+  if (swapDist > 0) {
+    uint32_t rest = r.holdMs - (uint32_t)nameEnd;
+    if (nameLap > 0) rest = max<uint32_t>(rest, SWAP_MIN_MS + (uint32_t)(swapDist * 1000.0f / speed));
+    r.swap = swapAt(ms - nameEnd, rest, speed, swapDist);
+    r.holdMs = (uint32_t)nameEnd + rest;
+  }
+  return r;
 }
 
 // ---------- rotation ----------
@@ -283,11 +330,11 @@ static void renderCard(const Card& c, Canvas* slide) {
       GameHighlight hl;
       if (cel.on && cel.event.eventId == c.key) celebrationLook(millis(), hl, border);
       for (auto& g : dataStore.games) {
-        if (g.eventId == c.key) { Game copy = g; unlockData(); drawGame(copy, hl); drawn = true; break; }
+        if (g.eventId == c.key) { Game copy = g; unlockData(); drawGame(copy, hl, c.key == changeSwapKey ? nameOffset : 0); drawn = true; break; }
       }
     } else {
       for (auto& q : dataStore.stocks) {
-        if (q.symbol == c.key) { StockQuote copy = q; unlockData(); drawStock(copy, c.key == changeSwapKey ? changeSwap : 0); drawn = true; break; }
+        if (q.symbol == c.key) { StockQuote copy = q; unlockData(); drawStock(copy, c.key == changeSwapKey ? changeSwap : 0, c.key == changeSwapKey ? nameOffset : 0, c.key == trendKey ? trendT : 0); drawn = true; break; }
       }
     }
     if (!drawn) unlockData();
@@ -311,6 +358,7 @@ static PreviewRequest job;
 static uint8_t* previewBuf = nullptr;  // PSRAM: frames as they're drawn (see preview.h)
 static size_t previewBytes = 0;
 static int previewCount = 0, previewDrawn = 0, previewLap = 0;
+static uint32_t previewHold = 0;  // a stock's or game's turn, when names or the swap make it longer
 static const size_t PREVIEW_FRAME_BYTES = 2 + PANEL_W * PANEL_H * 2;
 
 // What a preview may change: how screens look, not what they show or where data comes from.
@@ -318,6 +366,8 @@ static void copyLook(Settings& to, const Settings& from) {
   to.textColorOn = from.textColorOn; to.textColor = from.textColor;
   to.clockColorOn = from.clockColorOn; to.clockColor = from.clockColor;
   to.sparkline = from.sparkline; to.changeSwap = from.changeSwap;
+  to.stockNames = from.stockNames; to.teamNames = from.teamNames; to.indexStyle = from.indexStyle;
+  to.stockLayout = from.stockLayout;
   to.marketsStyle = from.marketsStyle; to.globeOutline = from.globeOutline;
   to.globeLand = from.globeLand; to.globeLandLevel = from.globeLandLevel;
   to.globeSea = from.globeSea; to.globeSeaLevel = from.globeSeaLevel;
@@ -332,6 +382,9 @@ static void previewFrame(int i, Canvas* into) {
   float t = job.t + i * job.dt;
   float keepClock = clockAnimT, keepMovers = moversOffset, keepGlobe = globeT, keepLeaving = globeLeaving;
   float keepSwap = changeSwap;
+  int keepName = nameOffset;
+  float keepTrend = trendT;
+  String keepTrendKey = trendKey;
   String keepSwapKey = changeSwapKey;
   int keepLap = moversLap;
   bool keepCel = cel.on;
@@ -346,16 +399,26 @@ static void previewFrame(int i, Canvas* into) {
   globeT = t;
   globeLeaving = job.leaving >= 0 ? job.leaving + i * job.dt : -1;
   changeSwap = 0;
+  nameOffset = 0;
   changeSwapKey = "";
-  if (!job.game && settings.changeSwap) {
+  trendKey = job.key;
+  trendT = max(0.0f, t + job.slide);
+  int lap = 0, dist = 0;
+  if (job.game) {
+    for (auto& g : dataStore.games) if (g.eventId == job.key) lap = gameNameLap(g);
+  } else {
     for (auto& q : dataStore.stocks) {
       if (q.symbol != job.key) continue;
-      int dist = stockSwapDistance(q);
-      if (dist > 0) {
-        changeSwap = swapAt(t * 1000, settings.rotateSeconds * 1000UL, speed, dist);
-        changeSwapKey = job.key;
-      }
+      lap = stockNameLap(q);
+      if (settings.changeSwap) dist = stockSwapDistance(q);
     }
+  }
+  if (lap > 0 || dist > 0) {
+    TurnLook tl = turnAt(max(0.0f, t) * 1000, settings.rotateSeconds * 1000UL, speed, lap, dist);
+    changeSwap = tl.swap;
+    nameOffset = tl.nameOffset;
+    changeSwapKey = job.key;
+    previewHold = tl.holdMs;
   }
   cel.on = false;
   renderCard(Card{job.game, job.key}, into);
@@ -364,14 +427,14 @@ static void previewFrame(int i, Canvas* into) {
   unlockData();
 
   clockAnimT = keepClock; moversOffset = keepMovers; globeT = keepGlobe; globeLeaving = keepLeaving;
-  changeSwap = keepSwap; changeSwapKey = keepSwapKey; moversLap = keepLap; cel.on = keepCel;
+  changeSwap = keepSwap; nameOffset = keepName; changeSwapKey = keepSwapKey; trendT = keepTrend; trendKey = keepTrendKey; moversLap = keepLap; cel.on = keepCel;
 }
 
 void previewService() {
   if (previewState != PreviewRequested) return;
   if (phase == Phase::Scroll) return;  // not while the panel slides: every frame counts there
   static Canvas* canvas = createCanvas();
-  if (previewDrawn == 0) { previewCount = 0; previewLap = 0; }
+  if (previewDrawn == 0) { previewCount = 0; previewLap = 0; previewHold = 0; }
   // A few frames per pass, about 10 ms' worth (a globe is one), so the panel keeps its pace.
   uint32_t start = millis();
   do {
@@ -393,8 +456,8 @@ void previewService() {
     previewDrawn++;
   } while (previewDrawn < job.n && millis() - start < 10);
   if (previewDrawn < job.n) return;
-  // Header: frame count, tape lap, 4 spare bytes.
-  uint16_t h[4] = {(uint16_t)previewCount, (uint16_t)previewLap, 0, 0};
+  // Header: frame count, tape lap, the card's turn in 10 ms steps (0 = the usual), 2 spare bytes.
+  uint16_t h[4] = {(uint16_t)previewCount, (uint16_t)previewLap, (uint16_t)min<uint32_t>(65535, previewHold / 10), 0};
   memcpy(previewBuf, h, 8);
   previewBytes = 8 + previewCount * PREVIEW_FRAME_BYTES;
   previewState = PreviewDone;
@@ -798,7 +861,12 @@ void loop() {
       if (!current.same(moversCard)) {
         moversOffset = 0;  // a tape scrolling in starts from its beginning
       } else if (tapeMoving) {
-        float off = (now - phaseStart) * speed / 1000.0f;
+        // Whole laps, so the tape leaves where it started (see below). With other screens to
+        // slide to, it eases in as it lands and out before it leaves; on its own it just runs.
+        if (tapeFor != phaseStart) { tapeFor = phaseStart; tapeAlone = cardAfter(current).same(current); }
+        float elapsed = now - phaseStart, off;
+        if (tapeAlone || moversLap <= 0) off = elapsed * speed / 1000.0f;
+        else off = easedRun(elapsed, tapeLaps(holdMs, speed) * (float)moversLap, speed, TAPE_RAMP_MS);
         if ((int)off != (int)moversOffset) {
           moversOffset = off;
           renderCard(current, curSlide);
@@ -831,23 +899,39 @@ void loop() {
         drawnMinute = minute;
       }
 
-      // Stocks with the dollar change on: the change row swaps from the percentage to the
-      // dollar change once per turn (see swapAt).
+      // Stocks and games with full names on: the symbol runs across to the name and back;
+      // stocks with the dollar change on: the change row swaps from the percentage to the
+      // dollar change. Both once per turn (see turnAt), which may make the turn longer.
       bool isStock = !current.isGame && !current.key.isEmpty() && !current.key.startsWith("#");
-      int swapDist = 0;
-      if (isStock && swapOn && !blanked) {
+      int swapDist = 0, lap = 0;
+      bool trendCard = false, sparkCard = false;
+      if ((isStock || current.isGame) && !blanked) {
         lockData();
-        for (auto& q : dataStore.stocks) if (q.symbol == current.key) { swapDist = stockSwapDistance(q); break; }
+        if (isStock) {
+          for (auto& q : dataStore.stocks) if (q.symbol == current.key) {
+            if (swapOn) swapDist = stockSwapDistance(q);
+            lap = stockNameLap(q);
+            trendCard = stockChartDraws(q);
+            sparkCard = stockSparkShown(q);
+            break;
+          }
+        } else {
+          for (auto& g : dataStore.games) if (g.eventId == current.key) { lap = gameNameLap(g); break; }
+        }
         unlockData();
       }
-      if (swapDist > 0) {
-        float s = swapAt(now - phaseStart, holdMs, speed, swapDist);
-        int px = (int)lroundf(s * swapDist);
-        bool sameStock = changeSwapKey == current.key;
+      if (cel.on && current.isGame && current.key == cel.event.eventId) lap = 0;  // the score matters more
+      uint32_t turnHold = holdMs;
+      if (swapDist > 0 || lap > 0) {
+        TurnLook tl = turnAt(now - phaseStart, holdMs, speed, lap, swapDist);
+        turnHold = tl.holdMs;
+        bool sameCard = changeSwapKey == current.key;
         changeSwapKey = current.key;
-        if (!sameStock || px != (int)lroundf(changeSwap * swapDist)) {
-          changeSwap = s;
-          if (sameStock && drawnAny && current.same(drawnCard)) {  // already on screen: just move it
+        bool moved = (int)lroundf(tl.swap * swapDist) != (int)lroundf(changeSwap * swapDist) || tl.nameOffset != nameOffset;
+        if (!sameCard || moved) {
+          changeSwap = tl.swap;
+          nameOffset = tl.nameOffset;
+          if (sameCard && drawnAny && current.same(drawnCard)) {  // already on screen: just move it
             renderCard(current, curSlide);
             present(curSlide);
           }
@@ -855,12 +939,37 @@ void loop() {
       } else {
         changeSwapKey = "";
         changeSwap = 0;
+        nameOffset = 0;
+      }
+
+      // Indices trend: the chart draws itself from the moment the index starts sliding in (see
+      // Phase::Scroll), each turn, then its end point keeps flashing (about 30 frames a second). A stock's sparkline flashes its
+      // end point from the start.
+      static uint32_t trendFor = 0, lastTrendFrame = 0;
+      if (!trendCard && !sparkCard) {
+        trendKey = "";
+        trendT = 0;
+      } else {
+        if (trendKey != current.key || (trendFor != phaseStart && !trendFromSlide)) {
+          trendKey = current.key;
+          trendStartMs = phaseStart;
+          trendT = 0;
+        }
+        trendFor = phaseStart;
+        trendFromSlide = false;
+        float e = (int32_t)(now - trendStartMs) / 1000.0f;
+        if (now - lastTrendFrame >= (trendCard && e < TREND_DELAY_S + TREND_DRAW_S + TREND_TRAIL_S ? 16u : 33u)) {
+          lastTrendFrame = now;
+          trendT = e;
+          renderCard(current, curSlide);
+          present(curSlide);
+        }
       }
 
       if (blanked || version != drawnVersion || minute != drawnMinute || look != drawnLook) drawCurrent();
       blanked = false;
       bool celebrating = cel.on && current.isGame && current.key == cel.event.eventId;
-      uint32_t holdFor = holdMs;
+      uint32_t holdFor = turnHold;
       if (current.isGame && liveOnly) holdFor = max(holdFor, LIVE_HOLD_MS);  // live games: no need to rush
       if (celebrating) holdFor = max(holdFor, CELEBRATION_HOLD_MS);
       if ((holidayPreview != Holiday::None || colorPicking) && current.same(clockCard)) holdFor = UINT32_MAX;  // previewing: stay put
@@ -869,9 +978,9 @@ void loop() {
       if (wasPicking && !colorPicking) phaseStart = now;
       wasPicking = colorPicking;
       if (current.same(moversCard) && moversLap > 0) {
-        // Whole laps, so the tape leaves where it started: at least one, and at least the hold time.
-        uint32_t lapMs = (uint32_t)moversLap * 1000 / speed;
-        holdFor = max<uint32_t>(1, (holdMs + lapMs - 1) / lapMs) * lapMs;
+        // Whole laps, so the tape leaves where it started (plus the time it takes to ease in and out).
+        float laps = tapeLaps(holdMs, speed) * (float)moversLap;
+        holdFor = tapeAlone ? (uint32_t)(laps * 1000 / speed) : (uint32_t)easedRunMs(laps, speed, TAPE_RAMP_MS);
       }
       // The globe stays until the end of its last stop (Asia), at least the usual hold, then
       // slides out as it starts turning back to the first.
@@ -885,7 +994,8 @@ void loop() {
         upcoming = cardAfter(current);
         if (upcoming.same(current)) {  // only one item: nothing to scroll to
           phaseStart = now;  // (the globe keeps turning: it's timed from globeStart)
-          changeSwap = 0;  // its turn starts again on the percentage
+          changeSwap = 0;  // its turn starts again on the percentage and the symbol
+          nameOffset = 0;
           drawCurrent();
           break;
         }
@@ -901,7 +1011,8 @@ void loop() {
           present(curSlide);
         }
       }
-      delay(tapeMoving || globeMoving ? 2 : 20);  // the tape and the globe need smooth frames
+      bool nameMoving = (lap > 0 && nameOffset > 0 && nameOffset < lap) || (trendCard && trendT < TREND_DELAY_S + TREND_DRAW_S + TREND_TRAIL_S);
+      delay(tapeMoving || globeMoving || nameMoving ? 2 : 20);  // moving things need smooth frames
       break;
     }
 
@@ -910,16 +1021,15 @@ void loop() {
       static uint32_t framesAtStart = 0, lastFrameUs = 0, maxGapUs = 0;
       if (shownOffset < 0) { framesAtStart = framesPresented(); lastFrameUs = micros(); maxGapUs = 0; }
       int distance = PANEL_W + SLIDE_GAP;
-      // Ease in and out: the move starts gently, speeds up through the middle, and settles
-      // gently into place. The whole move still takes distance / speed seconds. Progress is
-      // tied to the clock, so a late frame never slows the scroll down.
+      // Ease in and out (smootherstep): the move starts gently, speeds up through the middle,
+      // and settles gently into place, over distance / speed seconds stretched a little (see
+      // SLIDE_STRETCH). Progress is tied to the clock, so a late frame never slows it down.
       uint32_t durationMs = (uint32_t)distance * 1000 / speed;
       Card globeCard{false, MARKETS_KEY};
       bool globeSlide = (current.same(globeCard) || upcoming.same(globeCard)) && globeStyle();
-      if (globeSlide) durationMs = (uint32_t)(durationMs * GLOBE_SLIDE_STRETCH);
+      durationMs = (uint32_t)(durationMs * (globeSlide ? GLOBE_SLIDE_STRETCH : SLIDE_STRETCH));
       float t = (now - phaseStart) / (float)durationMs;
-      float tc = min(t, 1.0f);
-      float eased = globeSlide ? tc * tc * tc * (tc * (6 * tc - 15) + 10) : 0.5f - 0.5f * cosf(PI * tc);
+      float eased = smootherstep(t);
       int offset = (int)lroundf(eased * distance);
       if (t >= 1.0f) {
         uint32_t ms = max<uint32_t>(1, now - phaseStart);
@@ -979,6 +1089,22 @@ void loop() {
           }
           globeColumns(0, 99);
           redrawn = true;
+        }
+        // An index shown as "Indices trend" draws its chart as it slides in: the draw starts
+        // with the slide and carries on into the hold.
+        static uint32_t lastTrendSlideFrame = 0;
+        if (!globeIn && !upcoming.isGame && now - lastTrendSlideFrame >= 16) {
+          bool trendIn = false;
+          lockData();
+          for (auto& q : dataStore.stocks) if (q.symbol == upcoming.key) { trendIn = stockChartDraws(q); break; }
+          unlockData();
+          if (trendIn) {
+            lastTrendSlideFrame = now;
+            if (trendKey != upcoming.key || !trendFromSlide) { trendKey = upcoming.key; trendStartMs = phaseStart; trendFromSlide = true; }
+            trendT = (now - trendStartMs) / 1000.0f;
+            renderCard(upcoming, nextSlide);
+            redrawn = true;
+          }
         }
         if (offset != shownOffset || redrawn) {
           presentScroll(curSlide, nextSlide, offset, SLIDE_GAP, globeLead, globeLead ? GLOBE_LEAD : 0);

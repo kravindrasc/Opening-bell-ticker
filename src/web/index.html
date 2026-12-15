@@ -218,8 +218,23 @@ body.drag-active { user-select: none; -webkit-user-select: none; }
         <div class="chips" id="quickStocks"></div>
         <p class="hint">Any Yahoo Finance symbol works: stocks (AAPL), ETFs (SPY), indices (^GSPC), crypto (BTC-USD). The label is what shows on the panel (up to about 6 characters).</p>
         <div class="field" style="margin-top:8px"><label for="sparkline">Sparkline
-          <div class="hint">A small chart of the trading session in the top-right corner: green or red with a soft fill while the market is open, blue (the last session) while it's closed. Off shows the moon while closed instead.</div></label>
+          <div class="hint">A chart of the trading session, stretched across its width whatever the time of day: green or red with a soft fill while the market is open, blue (the last session) while it's closed. While the market is open its latest price flashes slowly, green if the stock is up and red if it's down. Off shows the name, the price and the change on rows of their own, with a moon in the corner while the market is closed.</div></label>
           <div class="ctl"><label class="switch"><input type="checkbox" id="sparkline"><span></span></label></div></div>
+        <div class="field" id="stockLayoutField"><label for="stockLayout">Sparkline style
+          <div class="hint"><b>Small sparkline</b>: the name, the price and the change on rows of their own, with a small sparkline in the top-right corner. <b>Full-width sparkline</b>: the price moves up beside the name, with just the change under it, which leaves most of the screen for a full-width sparkline that draws itself as the stock slides in.</div></label>
+          <div class="ctl"><select id="stockLayout">
+            <option value="0">Small sparkline</option>
+            <option value="1">Full-width sparkline</option>
+          </select></div></div>
+        <div class="field" style="margin-top:8px"><label for="indexStyle">Indices
+          <div class="hint">For index symbols (the ones starting with ^, like ^GSPC or ^DJI). <b>Indices trend</b> fills the screen with a chart of the day that draws itself from left to right as the index slides in: green when it's up, red when it's down, with yesterday's close as a dotted line, the index name top-left and the change top-right (sliding over to the points too, when the dollar change is on). Built for a glance across the room.</div></label>
+          <div class="ctl"><select id="indexStyle">
+            <option value="0">Like stocks</option>
+            <option value="1">Indices trend</option>
+          </select></div></div>
+        <div class="field"><label for="stockNames">Show full names
+          <div class="hint">Each stock starts on its symbol, which then runs across to the full name and back: NVDA, then NVIDIA, then NVDA again (for an index, ^DJI to Dow Jones Industrial Average). The stock stays up long enough for the name to finish.</div></label>
+          <div class="ctl"><label class="switch"><input type="checkbox" id="stockNames"><span></span></label></div></div>
         <div class="field" style="margin-top:8px"><label for="changeSwap">Show the dollar change too
           <div class="hint">Partway through each stock's turn, the change slides over from the percentage to the dollar amount (points for an index). It moves only while the stock is still on screen, never while the screens are changing.</div></label>
           <div class="ctl"><label class="switch"><input type="checkbox" id="changeSwap"><span></span></label></div></div>
@@ -343,7 +358,10 @@ body.drag-active { user-select: none; -webkit-user-select: none; }
         <input type="text" id="teamSearch" placeholder="Search teams…" autocomplete="off">
         <div class="results" id="teamResults"></div>
         <p class="hint">A game shows from 48 hours before it starts until 48 hours after it ends.</p>
-        <div class="field" style="margin-top:8px"><label for="celebrate">Celebrate scores
+        <div class="field" style="margin-top:8px"><label for="teamNames">Show full team names
+          <div class="hint">Each game starts on the team abbreviations, which then run across to the full names and back: SF, then San Francisco 49ers, then SF. Not while a score is being celebrated.</div></label>
+          <div class="ctl"><label class="switch"><input type="checkbox" id="teamNames"><span></span></label></div></div>
+        <div class="field"><label for="celebrate">Celebrate scores
           <div class="hint">Jumps to the game and flashes the score when your team scores.</div></label>
           <div class="ctl"><label class="switch"><input type="checkbox" id="celebrate"><span></span></label></div></div>
         <div class="field"><label for="focusLive">Only show live games while one is on
@@ -539,7 +557,7 @@ function renderSummaries() {
   const zone = ZONES.find(([v]) => v === cfg.tz)?.[1] || cfg.tz;
   $('clockSummary').textContent = `12-hour · ${zone}` + (cfg.clockColorOn ? ' · custom color' : '');
   $('stocksSummary').textContent = (cfg.stocks.length ? plural(cfg.stocks.length, 'symbol', 'symbols') : 'No symbols yet') +
-    (cfg.sparkline ? ' · sparklines' : '') + (cfg.changeSwap ? ' · % and $' : '');
+    (!cfg.sparkline ? '' : cfg.stockLayout == 1 ? ' · full-width sparklines' : ' · sparklines') + (cfg.changeSwap ? ' · % and $' : '') + (cfg.stockNames ? ' · full names' : '') + (cfg.indexStyle == 1 ? ' · indices trend' : '');
   const extras = [cfg.weatherHours && 'next hours', cfg.weatherDays && '3-day'].filter(Boolean);
   $('weatherSummary').textContent = (cfg.weatherPlace || 'No location yet') + (cfg.weatherCelsius ? ' · °C' : ' · °F') +
     (extras.length ? ' · ' + extras.join(', ') : '');
@@ -557,7 +575,7 @@ function renderSummaries() {
     : 'All six exchanges at once, in two columns.';
   const live = (status?.games || []).filter(g => g.state === 'in').length;
   $('gamesSummary').textContent = (cfg.teams.length ? plural(cfg.teams.length, 'team', 'teams') : 'No teams yet') +
-    (live ? ` · ${live} live now` : '');
+    (cfg.teamNames ? ' · full names' : '') + (live ? ` · ${live} live now` : '');
   for (const sec of document.querySelectorAll('.screen'))
     sec.classList.toggle('off', !cfg[ENABLED[sec.dataset.key]]);
 }
@@ -755,7 +773,7 @@ $('teamSearch').addEventListener('input', searchTeams);
 
 // ---------- display / night / device ----------
 function bindToggle(id) {
-  $(id).addEventListener('change', () => { cfg[id] = $(id).checked; if (id === 'nightEnabled') syncNight(); if (id === 'marketsEnabled') syncMarkets(); if (id === 'weatherEnabled') syncWeather(); dirty(); });
+  $(id).addEventListener('change', () => { cfg[id] = $(id).checked; if (id === 'nightEnabled') syncNight(); if (id === 'marketsEnabled') syncMarkets(); if (id === 'sparkline') syncSparkline(); if (id === 'weatherEnabled') syncWeather(); dirty(); });
 }
 function bindNumber(id, labelId) {
   $(id).addEventListener('input', () => {
@@ -766,9 +784,12 @@ function bindNumber(id, labelId) {
 }
 function pctLabel(v) { return v === 0 ? 'Off' : Math.round(v / 2.55) + '%'; }
 function syncNight() { $('nightFields').style.opacity = cfg.nightEnabled ? 1 : .45; }
+function syncSparkline() { $('stockLayoutField').hidden = !cfg.sparkline; }  // (the style is for the sparkline)
 function syncMarkets() { $('marketsFields').style.opacity = cfg.marketsEnabled ? 1 : .45; }
 function syncWeather() { $('weatherFields').style.opacity = cfg.weatherEnabled ? 1 : .45; }
 $('moversStyle').addEventListener('change', () => { cfg.moversStyle = +$('moversStyle').value; dirty(); });
+$('indexStyle').addEventListener('change', () => { cfg.indexStyle = +$('indexStyle').value; dirty(); });
+$('stockLayout').addEventListener('change', () => { cfg.stockLayout = +$('stockLayout').value; dirty(); });
 $('moversCount').addEventListener('change', () => { cfg.moversCount = +$('moversCount').value; dirty(); });
 $('marketsStyle').addEventListener('change', () => { cfg.marketsStyle = +$('marketsStyle').value; dirty(); });
 
@@ -839,9 +860,12 @@ async function searchPlaces() {
   if (!hits.length) box.replaceChildren(el('div', { class: 'result' }, 'No matches'));
 }
 function syncScroll() { $('speedField').style.opacity = cfg.scrollEnabled ? 1 : .45; }
-// A move covers the panel width plus the gap between slides (64 + 4 pixels).
-function scrollLabel(speed) { return (68 / speed).toFixed(1) + ' s'; }
-['stocksEnabled', 'sparkline', 'changeSwap', 'sportsEnabled', 'clockEnabled', 'weatherEnabled', 'weatherHours', 'weatherDays', 'marketsEnabled', 'marketsWhenUsClosed', 'globeOutline', 'moversEnabled', 'focusLive', 'nightEnabled', 'scrollEnabled', 'celebrate', 'autoUpdate'].forEach(bindToggle);
+// A move covers the panel width plus the gap between slides (64 + 4 pixels), eased, which
+// takes 15% longer than moving at a steady speed (SLIDE_STRETCH on the ticker).
+const SLIDE_STRETCH = 1.15;
+function scrollLabel(speed) { return (68 / speed * SLIDE_STRETCH).toFixed(1) + ' s'; }
+const smootherstep = (t) => { t = Math.min(1, Math.max(0, t)); return t * t * t * (t * (6 * t - 15) + 10); };
+['stocksEnabled', 'sparkline', 'changeSwap', 'stockNames', 'teamNames', 'sportsEnabled', 'clockEnabled', 'weatherEnabled', 'weatherHours', 'weatherDays', 'marketsEnabled', 'marketsWhenUsClosed', 'globeOutline', 'moversEnabled', 'focusLive', 'nightEnabled', 'scrollEnabled', 'celebrate', 'autoUpdate'].forEach(bindToggle);
 $('scrollEnabled').addEventListener('change', syncScroll);
 bindNumber('rotateSeconds');
 $('scrollSpeed').addEventListener('input', () => {
@@ -893,8 +917,10 @@ for (let h = 0; h < 24; h++) {
 ZONES.forEach(([v, l]) => $('tz').append(new Option(l, v)));
 
 function fillForm() {
-  ['stocksEnabled', 'sparkline', 'changeSwap', 'sportsEnabled', 'clockEnabled', 'weatherEnabled', 'weatherHours', 'weatherDays', 'marketsEnabled', 'marketsWhenUsClosed', 'globeOutline', 'moversEnabled', 'focusLive', 'nightEnabled', 'scrollEnabled', 'celebrate', 'autoUpdate'].forEach(id => $(id).checked = !!cfg[id]);
+  ['stocksEnabled', 'sparkline', 'changeSwap', 'stockNames', 'teamNames', 'sportsEnabled', 'clockEnabled', 'weatherEnabled', 'weatherHours', 'weatherDays', 'marketsEnabled', 'marketsWhenUsClosed', 'globeOutline', 'moversEnabled', 'focusLive', 'nightEnabled', 'scrollEnabled', 'celebrate', 'autoUpdate'].forEach(id => $(id).checked = !!cfg[id]);
   $('moversStyle').value = String(cfg.moversStyle ?? 0);
+  $('indexStyle').value = String(cfg.indexStyle ?? 0);
+  $('stockLayout').value = String(cfg.stockLayout ?? 0);
   $('marketsStyle').value = String(cfg.marketsStyle ?? 1);
   for (const part of ['Land', 'Sea']) {
     $('globe' + part).value = (cfg['globe' + part] || '#FFFFFF').toLowerCase();
@@ -925,7 +951,7 @@ function fillForm() {
   $('finnhubKey').placeholder = cfg.hasFinnhubKey ? 'Saved — type to replace' : 'Not set';
   applyOrder();
   $('weatherCelsius').value = cfg.weatherCelsius ? '1' : '0';
-  syncNight(); syncScroll(); syncMarkets(); syncWeather(); renderStocks(); renderTeams(); dirty();
+  syncNight(); syncScroll(); syncMarkets(); syncWeather(); syncSparkline(); renderStocks(); renderTeams(); dirty();
 }
 
 // ---------- save / actions ----------
@@ -1073,7 +1099,7 @@ $('textColorOn').addEventListener('change', (e) => {
 // the ticker with the same code that draws the panel (POST /api/preview), using the settings
 // on this page, saved or not. This page plays them: it holds each card (each stock, each
 // weather screen...) and slides to the next, like the panel. It never touches the panel.
-const PREVIEW_LOOK = ['textColorOn', 'textColor', 'clockColorOn', 'clockColor', 'sparkline', 'changeSwap',
+const PREVIEW_LOOK = ['textColorOn', 'textColor', 'clockColorOn', 'clockColor', 'sparkline', 'changeSwap', 'stockNames', 'teamNames', 'indexStyle', 'stockLayout',
   'marketsStyle', 'globeOutline', 'globeLand', 'globeLandLevel', 'globeSea', 'globeSeaLevel', 'globeClosed',
   'globeMarkets', 'moversStyle', 'moversCount', 'boldText', 'rotateSeconds', 'scrollSpeed'];
 const PV_W = 64, PV_H = 32, PV_GAP = 4, PV_DOT = 8;  // canvas pixels per LED
@@ -1106,32 +1132,38 @@ async function pvFetch(body) {
     const r = await fetch('/api/preview', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
     if (!r.ok) throw new Error('preview ' + r.status);
     const buf = await r.arrayBuffer(), dv = new DataView(buf);
-    const count = dv.getUint16(0, true), frames = [];
+    const count = dv.getUint16(0, true), hold = dv.getUint16(4, true) / 100, frames = [];
     for (let i = 0, off = 8; i < count; i++, off += 2 + PV_W * PV_H * 2)
       frames.push({ rep: dv.getUint16(off, true), px: new Uint16Array(buf.slice(off + 2, off + 2 + PV_W * PV_H * 2)) });
-    return frames;
+    return { frames, hold };
   } finally { pvBusy = false; }
 }
 
 // The frames of one card, from the ticker. A card that moves forever (the globe, the movers
 // tape) is fetched a second or so at a time, just ahead of where it's playing; any other card
-// is fetched once for its whole turn (a frame that doesn't change comes once).
+// is fetched for its whole turn, in batches of up to 90 frames (a frame that doesn't change
+// comes once). The ticker says how long the turn is when full names or the dollar change
+// make it longer than the usual pause (`hold`).
 class PvStream {
   constructor(card, from = 0) {
     this.card = card; this.look = JSON.stringify(pvLook());
-    this.frames = []; this.end = from; this.done = false; this.fails = 0;
+    this.frames = []; this.end = from; this.done = false; this.fails = 0; this.hold = null;
   }
   pump(t) {
     const c = this.card;
     if (pvBusy || this.done || this.fails > 3 || (c.endless && this.end > t + 1.5)) return;
     if (c.endless && this.end < t) this.end = t;  // fell behind (the page was hidden): skip ahead
     const n = c.endless ? Math.round(1 / c.dt) : c.n, t0 = this.end;
-    if (!c.endless) this.done = true;
-    pvFetch({ key: c.key, game: !!c.game, t: t0, dt: c.dt, n, look: JSON.parse(this.look) }).then(frames => {
+    this.done = !c.endless;  // (until the answer says there's more of the turn to fetch)
+    pvFetch({ key: c.key, game: !!c.game, t: t0, dt: c.dt, n, slide: c.slide || 0, look: JSON.parse(this.look) }).then(({ frames, hold }) => {
       let at = t0;
       for (const f of frames) { this.frames.push({ t: at, px: f.px }); at += f.rep * c.dt; }
       this.end = t0 + n * c.dt;
       this.fails = 0;
+      if (!c.endless) {
+        this.hold = hold || null;
+        this.done = c.n === 1 || this.end >= (this.hold ?? c.turn) - 1e-6;
+      }
     }).catch(() => { this.fails++; this.done = false; });
   }
   at(t) {  // the frame showing at t (the first one until then)
@@ -1156,38 +1188,39 @@ class PvPlayer {
   }
   cards() {
     const H = Math.max(2, cfg.rotateSeconds || 5);
-    const still = (key, extra = {}) => ({ key, dt: H, n: 1, ...extra });
+    const still = (key, extra = {}) => ({ key, dt: H, n: 1, turn: H, ...extra });
+    const moving = (key, extra = {}) => ({ key, dt: 1 / 30, n: 90, turn: H, ...extra });
+    // An index trend draws its chart as it slides in: its frames start before it lands.
+    const S = cfg.scrollEnabled ? (PV_W + PV_GAP) / Math.max(10, cfg.scrollSpeed) * SLIDE_STRETCH : 0;
     switch (this.key) {
       case 'clock': return [status?.holiday && status.holiday !== 'none' ? { key: '#clock', dt: .05, n: 40 } : still('#clock')];
       case 'weather': return [still('#weather'), cfg.weatherHours && still('#wx-hours'), cfg.weatherDays && still('#wx-days')].filter(Boolean);
-      case 'stocks': {
-        // A stock that swaps to the dollar change is fetched for its whole turn (at most 90 frames).
-        const dt = Math.max(1 / 15, H / 90);
-        return cfg.stocks.map(q => cfg.changeSwap ? { key: q.symbol, dt, n: Math.ceil(H / dt) } : still(q.symbol));
-      }
+      case 'stocks':  // moving: the dollar change, or the full name
+        return cfg.stocks.map(q => cfg.sparkline && cfg.stockLayout == 1 || cfg.indexStyle == 1 && q.symbol.startsWith('^') ? moving(q.symbol, { slide: S })
+          : cfg.changeSwap || cfg.stockNames || cfg.sparkline ? moving(q.symbol) : still(q.symbol));  // (an index trend draws its chart; a sparkline's end flashes)
       case 'movers': return [{ key: '#movers', endless: true, dt: 1 / Math.min(30, Math.max(10, cfg.scrollSpeed)) }];
       case 'markets': return [cfg.marketsStyle == 1 ? { key: '#markets', endless: true, dt: 1 / 15 } : still('#markets')];
       case 'text': {  // a few screens, to see the text color and bold text on
         const stock = cfg.stocks[0], game = status?.games?.[0];
         return [still('#clock'), cfg.weatherPlace && still('#weather'), stock && still(stock.symbol),
-          game && still(game.eventId, { game: true })].filter(Boolean);
+          game && still(game.eventId, { game: true })].filter(Boolean);  // (names and swaps left out here)
       }
       case 'games': return (status?.games || []).filter(g => cfg.teams.some(t => t.league === g.league && (t.abbr === g.away || t.abbr === g.home)))
-        .map(g => still(g.eventId, { game: true }));
+        .map(g => (cfg.teamNames ? moving : still)(g.eventId, { game: true }));
     }
     return [];
   }
   emptyNote() {
     return { stocks: 'Add a symbol to see a preview.', games: status ? 'No games within 48 hours to preview.' : 'Loading…' }[this.key] || '';
   }
-  stream(card, from) { return new PvStream(card, from); }
+  stream(card, from) { return new PvStream(card, from ?? -(card.slide || 0)); }  // (from its slide in)
   tick(now) {
     if (this.body.hidden || !this.visible || document.hidden || !cfg) { this.start = null; return; }
     const list = this.cards();
     this.note.textContent = list.length ? '' : this.emptyNote();
     if (!list.length) { this.paint(null); return; }
-    const H = Math.max(2, cfg.rotateSeconds || 5), S = cfg.scrollEnabled ? (PV_W + PV_GAP) / Math.max(10, cfg.scrollSpeed) : 0;
-    const same = (a, b) => a && b && a.key === b.key && !!a.endless === !!b.endless && a.n === b.n && a.dt === b.dt;
+    const H = Math.max(2, cfg.rotateSeconds || 5), S = cfg.scrollEnabled ? (PV_W + PV_GAP) / Math.max(10, cfg.scrollSpeed) * SLIDE_STRETCH : 0;
+    const same = (a, b) => a && b && a.key === b.key && !!a.endless === !!b.endless && a.n === b.n && a.dt === b.dt && (a.slide || 0) === (b.slide || 0);
     if (this.start == null || !this.cur) {
       this.start = now; this.i = 0; this.cur = this.stream(list[0]); this.next = null;
     }
@@ -1209,14 +1242,15 @@ class PvPlayer {
     const nextCard = list[(this.i + 1) % list.length];
     if (list.length > 1 && (!this.next || !same(this.next.card, nextCard))) this.next = this.stream(nextCard);
     this.cur.pump(t);
-    if (list.length > 1 && t > H - 2) this.next.pump(0);
-    if (t < H || list.length === 1 && t < H + S) {
-      this.paint(this.frameOf(this.cur, Math.min(t, H)));
-    } else if (t < H + S) {
-      const u = (t - H) / S, eased = .5 - .5 * Math.cos(Math.PI * u);
-      this.paint(this.frameOf(this.cur, H), this.frameOf(this.next, 0), Math.round(eased * (PV_W + PV_GAP)));
+    const T = this.cur.hold ?? H;  // this card's turn: longer when its name runs across
+    if (list.length > 1 && t > T - 2) this.next.pump(t - T - S);
+    if (t < T || list.length === 1 && t < T + S) {
+      this.paint(this.frameOf(this.cur, Math.min(t, T)));
+    } else if (t < T + S) {
+      const eased = smootherstep((t - T) / S);  // like the ticker's own slides
+      this.paint(this.frameOf(this.cur, T), this.frameOf(this.next, t - T - S), Math.round(eased * (PV_W + PV_GAP)));
     } else {  // on to the next card (with one card: its next turn, fetched again)
-      this.start += (H + S) * 1000;
+      this.start += (T + S) * 1000;
       this.i = (this.i + 1) % list.length;
       this.cur = list.length > 1 ? this.next : this.stream(c);
       if (list.length === 1) this.cur.fallback = { at: () => this.last };
