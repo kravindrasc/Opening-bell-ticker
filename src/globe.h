@@ -13,8 +13,13 @@
 //
 // The night side is shaded from the sun's real position (date and time of day), so the dark
 // part of the globe is where it's night right now.
+//
+// World time uses the same globe (GlobeLook::worldTime): its stops are the chosen places,
+// grouped by longitude (at most two to a stop), and each stop's list shows the time there.
+// The globe tilts to face each stop's latitude, so places in the south show too.
 #pragma once
 #include <stdint.h>
+#include "worldtime.h"
 
 // How long the last globe frame took to draw (shown in /api/status).
 extern volatile float globeDrawMs;
@@ -37,23 +42,29 @@ struct GlobeLook {
   uint8_t markets = 0x3F;    // which exchanges to visit, one bit each in marketStatus order.
                              // A stop with none of its exchanges chosen is skipped.
   bool outline = false;      // a dim ring around the globe's edge
+  // World time instead of the exchanges: the places (WORLD_ZONES indexes) and their labels.
+  bool worldTime = false;
+  uint8_t zoneCount = 0;
+  int8_t zones[WORLD_TIME_MAX] = {};
+  String labels[WORLD_TIME_MAX];
+  float lats[WORLD_TIME_MAX] = {}, lons[WORLD_TIME_MAX] = {};  // where each place's dot goes
 };
 
 // Draws the globe screen at `t` seconds on its clock: 0 is when the first stop begins (before
 // the dots have faded in). Before 0 is the end of the turn back to the first stop.
-void drawMarketsGlobe(float t, const GlobeLook& look);
+void drawGlobe(float t, const GlobeLook& look);
 
 // Sliding in, the globe arrives from the middle of the turn back to the first stop, zoomed
 // out and turning fast: its clock starts at minus this many seconds as the slide begins, so
 // it slows and zooms in on the first stop after it has landed.
-float globeEntrySeconds(uint8_t markets);
+float globeEntrySeconds(const GlobeLook& look);
 
 // When to move on, on the globe's clock: the first end of the last stop at least
 // `minSeconds` in, so the turn back to the first stop starts together with the slide out.
 // With all three stops that's after about 28 seconds.
-float globeLeaveSeconds(float minSeconds, uint8_t markets);
+float globeLeaveSeconds(float minSeconds, const GlobeLook& look);
 
 // The globe sliding out, `s` seconds after it left at `t` on its clock (globeLeaveSeconds):
 // it turns and zooms out as usual, but around a fixed centre, since zooming out also moves
 // it right, which would run against the scroll.
-void drawMarketsGlobeLeaving(float t, float s, const GlobeLook& look);
+void drawGlobeLeaving(float t, float s, const GlobeLook& look);

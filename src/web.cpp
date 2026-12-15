@@ -18,6 +18,7 @@
 #include "movers.h"
 #include "screens.h"
 #include "web.h"
+#include "worldtime.h"
 #include "globe.h"
 #include "preview.h"
 #include "settings.h"
@@ -128,6 +129,7 @@ static void handleStatus() {
     o["price"] = q.price;
     o["changePct"] = q.changePct;
     o["open"] = q.marketOpen;
+    o["extended"] = q.extendedOpen;
     int cols = 0;
     for (float v : q.spark) cols += !isnan(v);
     o["sparkCols"] = cols;
@@ -359,6 +361,24 @@ void webBegin() {
   server.on("/api/preview", HTTP_POST, handlePreview);
   server.on("/api/crash", HTTP_GET, handleCrash);
   server.on("/api/teams", HTTP_GET, handleTeams);
+  // The standard GMT list for World time: [{"id": "NYC", "name": "(GMT-05:00) Eastern Time ...",
+  // "iana": "America/New_York", "lat": 40.71, "lon": -74.01}].
+  server.on("/api/zones", HTTP_GET, [] {
+    JsonDocument doc;
+    JsonArray a = doc.to<JsonArray>();
+    for (int i = 0; i < WORLD_ZONE_COUNT; i++) {
+      JsonObject o = a.add<JsonObject>();
+      o["id"] = WORLD_ZONES[i].id;
+      o["name"] = WORLD_ZONES[i].name;
+      o["iana"] = WORLD_ZONES[i].iana;
+      o["lat"] = WORLD_ZONES[i].lat;
+      o["lon"] = WORLD_ZONES[i].lon;
+    }
+    String out;
+    serializeJson(doc, out);
+    server.sendHeader("Cache-Control", "no-cache");  // (it can change with an update)
+    server.send(200, "application/json", out);
+  });
   server.on("/api/update-check", HTTP_POST, [] {
     otaRequestCheck();
     server.send(200, "application/json", "{\"ok\":true}");

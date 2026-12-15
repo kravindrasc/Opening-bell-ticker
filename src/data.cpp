@@ -73,7 +73,7 @@ static uint32_t refreshStocks() {
       for (auto& p : previous) if (p.symbol == item.symbol) q.name = p.name;
     }
     if (!clockSet) q.marketOpen = true;
-    anyOpen |= q.marketOpen;
+    anyOpen |= q.marketOpen || q.extendedOpen;
     fresh.push_back(q);
   }
 

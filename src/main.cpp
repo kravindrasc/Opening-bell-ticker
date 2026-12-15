@@ -21,11 +21,13 @@
 #include "movers.h"
 #include "ota.h"
 #include "globe.h"
+#include "worldtime.h"
 #include "preview.h"
 
 static const char* SETUP_AP = "Ticker-Setup";
 static const char* MOVERS_KEY = "#movers";    // the biggest movers tape
 static const char* MARKETS_KEY = "#markets";  // the world markets screen ('#' is never in a symbol)
+static const char* WORLDTIME_KEY = "#worldtime";  // the world time screen
 static const char* CLOCK_KEY = "#clock";      // the clock screen
 static const char* WEATHER_KEY = "#weather";        // weather now (always, when weather is on)
 static const char* WEATHER_HOURS_KEY = "#wx-hours";  // optional: the next hours
@@ -91,15 +93,30 @@ static bool globeShowing = false;
 // Sliding out: when it left, on its clock, and seconds since (-1 = not sliding out).
 static float globeLeaveAt = 0;
 static float globeLeaving = -1;
-static bool globeStyle() {
+// A card drawn as the turning globe: World markets or World time, each with style Globe.
+static bool isGlobeCard(const Card& c) {
+  if (c.isGame || (c.key != MARKETS_KEY && c.key != WORLDTIME_KEY)) return false;
   lockData();
-  bool on = settings.marketsStyle == 1;
+  bool on = c.key == MARKETS_KEY ? settings.marketsStyle == 1 : settings.worldTimeStyle == 1;
   unlockData();
   return on;
 }
-static GlobeLook globeLook() {
+// The globe's look for a card (World time: the places it visits).
+static GlobeLook globeLook(const Card& c) {
   GlobeLook l;
   lockData();
+  if (c.key == WORLDTIME_KEY) {
+    l.worldTime = true;
+    for (auto& z : settings.worldZones) {
+      int i = worldZoneIndex(z.zone);
+      if (i < 0 || l.zoneCount >= WORLD_TIME_MAX) continue;
+      l.labels[l.zoneCount] = z.label.isEmpty() ? String(WORLD_ZONES[i].id) : z.label;
+      bool own = !z.city.isEmpty() && !isnan(z.lat) && !isnan(z.lon);  // (a city of their own)
+      l.lats[l.zoneCount] = own ? z.lat : WORLD_ZONES[i].lat;
+      l.lons[l.zoneCount] = own ? z.lon : WORLD_ZONES[i].lon;
+      l.zones[l.zoneCount++] = i;
+    }
+  }
   l.land = settings.globeLand;
   l.landLevel = settings.globeLandLevel;
   l.sea = settings.globeSea;
@@ -263,6 +280,8 @@ static std::vector<Card> buildCards() {
       if (settings.moversEnabled && !onlyLive && movers.ok) list.push_back({false, MOVERS_KEY});
     } else if (kind == "markets") {
       if (!onlyLive && showMarketsScreen()) list.push_back({false, MARKETS_KEY});
+    } else if (kind == "worldtime") {
+      if (settings.worldTimeEnabled && !onlyLive && clockSet && !settings.worldZones.empty()) list.push_back({false, WORLDTIME_KEY});
     } else if (kind == "stocks") {
       if (settings.stocksEnabled && !onlyLive) {
         for (auto& q : dataStore.stocks) list.push_back({false, q.symbol});
@@ -309,10 +328,16 @@ static void renderCard(const Card& c, Canvas* slide) {
       moversLap = drawMovers(m, style, count, moversOffset);
       drawn = true;
     }
-  } else if (c.key == MARKETS_KEY) {
-    if (globeStyle() && globeLeaving >= 0) drawMarketsGlobeLeaving(globeT, globeLeaving, globeLook());
-    else if (globeStyle()) drawMarketsGlobe(globeT, globeLook());
-    else drawMarkets();
+  } else if (c.key == MARKETS_KEY || c.key == WORLDTIME_KEY) {
+    if (isGlobeCard(c) && globeLeaving >= 0) drawGlobeLeaving(globeT, globeLeaving, globeLook(c));
+    else if (isGlobeCard(c)) drawGlobe(globeT, globeLook(c));
+    else if (c.key == MARKETS_KEY) drawMarkets();
+    else {
+      lockData();
+      std::vector<WorldTimeItem> zones = settings.worldZones;
+      unlockData();
+      drawWorldTime(zones);
+    }
     drawn = true;
   } else if (c.key == WEATHER_KEY || c.key == WEATHER_HOURS_KEY || c.key == WEATHER_DAYS_KEY) {
     lockData();
@@ -372,6 +397,7 @@ static void copyLook(Settings& to, const Settings& from) {
   to.globeLand = from.globeLand; to.globeLandLevel = from.globeLandLevel;
   to.globeSea = from.globeSea; to.globeSeaLevel = from.globeSeaLevel;
   to.globeClosed = from.globeClosed; to.globeMarkets = from.globeMarkets;
+  to.worldTimeStyle = from.worldTimeStyle; to.worldZones = from.worldZones;
   to.moversStyle = from.moversStyle; to.moversCount = from.moversCount;
   to.boldText = from.boldText; to.rotateSeconds = from.rotateSeconds; to.scrollSpeed = from.scrollSpeed;
 }
@@ -743,7 +769,7 @@ void loop() {
   static bool drawnAny = false;
   auto drawCurrent = [&]() {
     // The movers tape and the globe are redrawn every frame anyway (they move), so they never roll.
-    if (drawnAny && !blanked && current.same(drawnCard) && current.key != MOVERS_KEY && current.key != MARKETS_KEY) {
+    if (drawnAny && !blanked && current.same(drawnCard) && current.key != MOVERS_KEY && current.key != MARKETS_KEY && !isGlobeCard(current)) {
       renderCard(current, nextSlide);
       presentRoll(curSlide, nextSlide, ROLL_MS);
       std::swap(curSlide, nextSlide);
@@ -877,10 +903,9 @@ void loop() {
       }
 
       // The globe turns while it's on screen, about 30 frames a second.
-      Card marketsCard{false, MARKETS_KEY};
-      bool globeOn = current.same(marketsCard) && globeStyle();
+      bool globeOn = isGlobeCard(current);
       bool globeMoving = globeOn && !blanked;
-      if (!current.same(marketsCard)) {
+      if (!globeOn) {
         globeT = 0;  // (a globe scrolling in is redrawn with its own clock: see Phase::Scroll)
         globeShowing = false;
       } else if (!globeShowing) {  // (one that slid in has its clock set already: Phase::Scroll)
@@ -986,7 +1011,7 @@ void loop() {
       // slides out as it starts turning back to the first.
       if (globeOn) {
         float before = (int32_t)(phaseStart - globeStart) / 1000.0f;  // its clock when this turn began
-        float leave = globeLeaveSeconds(before + holdFor / 1000.0f, globeLook().markets);
+        float leave = globeLeaveSeconds(before + holdFor / 1000.0f, globeLook(current));
         globeLeaveAt = leave;
         holdFor = (uint32_t)max(0.0f, (leave - before) * 1000);
       }
@@ -1025,8 +1050,7 @@ void loop() {
       // and settles gently into place, over distance / speed seconds stretched a little (see
       // SLIDE_STRETCH). Progress is tied to the clock, so a late frame never slows it down.
       uint32_t durationMs = (uint32_t)distance * 1000 / speed;
-      Card globeCard{false, MARKETS_KEY};
-      bool globeSlide = (current.same(globeCard) || upcoming.same(globeCard)) && globeStyle();
+      bool globeSlide = isGlobeCard(current) || isGlobeCard(upcoming);
       durationMs = (uint32_t)(durationMs * (globeSlide ? GLOBE_SLIDE_STRETCH : SLIDE_STRETCH));
       float t = (now - phaseStart) / (float)durationMs;
       float eased = smootherstep(t);
@@ -1035,9 +1059,9 @@ void loop() {
         uint32_t ms = max<uint32_t>(1, now - phaseStart);
         lastScrollFps = (framesPresented() - framesAtStart) * 1000.0f / ms;
         lastScrollMaxGapMs = maxGapUs / 1000.0f;
-        if (upcoming.same(Card{false, MARKETS_KEY}) && globeStyle()) {
+        if (isGlobeCard(upcoming)) {
           // The globe that slid in carries on: its clock started at -entry when the slide began.
-          globeStart = phaseStart + (uint32_t)(globeEntrySeconds(globeLook().markets) * 1000);
+          globeStart = phaseStart + (uint32_t)(globeEntrySeconds(globeLook(upcoming)) * 1000);
           globeShowing = true;
           globeT = (int32_t)(now - globeStart) / 1000.0f;
         }
@@ -1059,33 +1083,35 @@ void loop() {
         // about 12 ms; skipping one every other frame made the scroll stutter). One scrolling
         // in arrives mid-turn, zoomed out (its clock starts below zero: see
         // globeEntrySeconds); one scrolling out keeps turning and zooming out around a fixed
-        // centre (see drawMarketsGlobeLeaving).
-        Card marketsCard{false, MARKETS_KEY};
-        bool globeIn = upcoming.same(marketsCard) && globeStyle();
-        bool globeOut = current.same(marketsCard) && globeStyle();
+        // centre (see drawGlobeLeaving). (Markets and World time can slide one into the other:
+        // both are drawn, the one leaving first.)
+        bool globeIn = isGlobeCard(upcoming);
+        bool globeOut = isGlobeCard(current);
         bool redrawn = false;
         static Canvas* globeLead = nullptr;  // the incoming globe's part left of its slide
         if (!globeIn) globeLead = nullptr;
         static uint32_t lastGlobeSlideFrame = 0;
         if ((globeIn || globeOut) && (offset != shownOffset || now - lastGlobeSlideFrame >= 16)) {
           lastGlobeSlideFrame = now;
-          if (globeIn) {
-            globeColumns(0, offset - SLIDE_GAP);  // its slide sits at PANEL_W + gap - offset
-            globeT = (now - phaseStart) / 1000.0f - globeEntrySeconds(globeLook().markets);
-            renderCard(upcoming, nextSlide);
-            // The part left of its slide, so it arrives round rather than cut off straight.
-            static Canvas* lead = createCanvas();
-            globeColumns(-GLOBE_LEAD, 0, GLOBE_LEAD);
-            setTarget(lead);
-            drawMarketsGlobe(globeT, globeLook());
-            setTarget(nullptr);
-            globeLead = lead;
-          } else {
+          if (globeOut) {
             globeColumns(offset, 99);  // its slide sits at -offset
             globeLeaving = (now - phaseStart) / 1000.0f;
             globeT = globeLeaveAt;
             renderCard(current, curSlide);
             globeLeaving = -1;
+          }
+          if (globeIn) {
+            globeColumns(0, offset - SLIDE_GAP);  // its slide sits at PANEL_W + gap - offset
+            GlobeLook look = globeLook(upcoming);
+            globeT = (now - phaseStart) / 1000.0f - globeEntrySeconds(look);
+            renderCard(upcoming, nextSlide);
+            // The part left of its slide, so it arrives round rather than cut off straight.
+            static Canvas* lead = createCanvas();
+            globeColumns(-GLOBE_LEAD, 0, GLOBE_LEAD);
+            setTarget(lead);
+            drawGlobe(globeT, look);
+            setTarget(nullptr);
+            globeLead = lead;
           }
           globeColumns(0, 99);
           redrawn = true;

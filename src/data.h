@@ -12,17 +12,28 @@ struct StockQuote {
   float price = 0;
   float change = 0;    // vs previous close
   float changePct = 0;
-  bool marketOpen = false;
+  bool marketOpen = false;   // the regular session (9:30-4:00 in New York) is under way
+  bool extendedOpen = false; // pre-market or after-hours trading is under way ("Pre-market and
+                             // after-hours" on; the price is then the latest extended-hours price)
   bool ok = false;     // false until the first successful fetch
   // Sparkline: the latest session (or the last one, while closed) in SPARK_COLS columns
   // of equal time, each holding the last price in it. NAN = no price yet (later in the day).
   static const int SPARK_COLS = 20;
   float spark[SPARK_COLS];
+  // For each column: 1 = its price is from pre-market or after-hours trading, 0 = the regular
+  // session (only ever 1 with "Pre-market and after-hours" on).
+  uint8_t sparkExt[SPARK_COLS];
   // The same session in finer steps, one per column of the "Indices trend" screen.
   static const int TREND_COLS = 60;
   float trend[TREND_COLS];
+  uint8_t trendExt[TREND_COLS];
   bool hasSpark = false;  // false when the quote came from Finnhub (no intraday prices)
-  StockQuote() { for (auto& v : spark) v = NAN; for (auto& v : trend) v = NAN; }
+  StockQuote() {
+    for (auto& v : spark) v = NAN;
+    for (auto& v : trend) v = NAN;
+    for (auto& v : sparkExt) v = 0;
+    for (auto& v : trendExt) v = 0;
+  }
 };
 
 struct TeamLine {

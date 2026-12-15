@@ -7,6 +7,7 @@
 // Stock and message screens also keep 2px at the top and bottom. Game screens need
 // four rows, so they keep 1px at the top and bottom (content spans y = 1..30).
 #include "screens.h"
+#include "worldtime.h"
 #include "display.h"
 #include "settings.h"
 #include "markets.h"
@@ -88,30 +89,69 @@ static const int SPARK_X = RIGHT - StockQuote::SPARK_COLS + 1, SPARK_Y = 1, SPAR
 // The prices so far (`src`, `srcN` of them, NAN where there's none yet), stretched across `n`
 // columns whatever the time of day: early in the session a few points fill the width just as
 // a whole day does. Between points the line runs straight; the latest price always lands in
-// the last column. False if there are no prices.
-static bool stretchPrices(const float* src, int srcN, int n, float* out) {
-  float pts[StockQuote::TREND_COLS];
+// the last column. With `srcExt` / `outExt`, which of them are extended-hours prices (1) is
+// stretched alongside, then softened over EXT_BLEND of the width (centred on the change), so
+// the day's color fades into the blue of pre-market and after-hours rather than switching.
+// False if there are no prices.
+static const float EXT_BLEND = 0.25f;  // the fade from the day's color to blue: a quarter of the chart's width
+static bool stretchPrices(const float* src, int srcN, int n, float* out, const uint8_t* srcExt = nullptr,
+                          float* outExt = nullptr) {
+  float pts[StockQuote::TREND_COLS], ext[StockQuote::TREND_COLS];
   int m = 0;
-  for (int i = 0; i < srcN && i < StockQuote::TREND_COLS; i++) if (!isnan(src[i])) pts[m++] = src[i];
+  for (int i = 0; i < srcN && i < StockQuote::TREND_COLS; i++) {
+    if (isnan(src[i])) continue;
+    ext[m] = srcExt ? srcExt[i] : 0;
+    pts[m++] = src[i];
+  }
   if (m == 0) return false;
+  float e[PANEL_W];
   for (int j = 0; j < n; j++) {
     float pos = m == 1 ? 0 : j * (m - 1) / (float)(n - 1);
     int a = (int)pos, b = min(m - 1, a + 1);
     out[j] = pts[a] + (pts[b] - pts[a]) * (pos - a);
+    e[j] = ext[a] + (ext[b] - ext[a]) * (pos - a);
+  }
+  if (!outExt) return true;
+  // A moving average across the fade's width (a straight ramp), eased so it leaves the day's
+  // color and arrives at blue gently.
+  int blend = max(1, (int)lroundf(n * EXT_BLEND / 2));
+  for (int j = 0; j < n; j++) {
+    float sum = 0;
+    for (int k = -blend; k <= blend; k++) sum += e[constrain(j + k, 0, n - 1)];
+    outExt[j] = smootherstep(sum / (2 * blend + 1));
   }
   return true;
 }
 
+// Prices are live: the regular session, or pre-market / after-hours trading with "Pre-market
+// and after-hours" on. A live chart is filled and its latest price flashes.
+static bool quoteLive(const StockQuote& q) { return q.marketOpen || q.extendedOpen; }
+
+static void unpack565(uint16_t v, float* o) {
+  o[0] = ((v >> 11) & 31) * 255 / 31.0f; o[1] = ((v >> 5) & 63) * 255 / 63.0f; o[2] = (v & 31) * 255 / 31.0f;
+}
+
+// A chart column's line color: the day's (green, red, gray) during the regular session,
+// fading into blue over the extended-hours part (`ext` 0..1); all blue when nothing's live.
+static void chartColor(const StockQuote& q, float ext, float* o) {
+  float day[3], blue[3];
+  unpack565(q.change > 0 ? Colors::Green : (q.change < 0 ? Colors::Red : Colors::Gray), day);
+  unpack565(Colors::Blue, blue);
+  float k = quoteLive(q) ? constrain(ext, 0.0f, 1.0f) : 1;
+  for (int c = 0; c < 3; c++) o[c] = day[c] + (blue[c] - day[c]) * k;
+}
+
 // The latest price on a chart: a single pixel flashing slowly (one flash every TREND_PULSE_S,
 // `s` seconds in; in 16 steps per flash, so the settings page's previews can send each step
-// once). Green when the stock is up, red when it's down (gray if unchanged), lifted toward
-// white at its brightest so it stands out from the line it sits on, and nearly out at its
-// dimmest.
+// once). Green when the stock is up, red when it's down (gray if unchanged), blue during
+// pre-market and after-hours trading; lifted toward white at its brightest so it stands out
+// from the line it sits on, and nearly out at its dimmest.
 static void pulseDot(int x0, int y0, const StockQuote& q, float s) {
   float phase = floorf(fmodf(max(0.0f, s) / TREND_PULSE_S, 1.0f) * 16) / 16;
   float k = 0.5f + 0.5f * cosf(2 * PI * phase);  // 1 = brightest
   bool up = q.change > 0, down = q.change < 0;
   float base[3] = {up ? 0.0f : down ? 255.0f : 150.0f, up ? 255.0f : down ? 40.0f : 150.0f, up ? 60.0f : down ? 30.0f : 150.0f};
+  if (q.extendedOpen) unpack565(Colors::Blue, base);
   float level = 0.12f + 0.88f * k, white = 0.45f * k;
   pixel(x0, y0, rgb((base[0] + (255 - base[0]) * white) * level, (base[1] + (255 - base[1]) * white) * level,
                     (base[2] + (255 - base[2]) * white) * level));
@@ -126,8 +166,8 @@ static void pulseDot(int x0, int y0, const StockQuote& q, float s) {
 // stock appeared; while it's closed, the line is steady.
 static void drawSparkline(const StockQuote& q, float t) {
   const int N = StockQuote::SPARK_COLS;
-  float pts[N];
-  if (!stretchPrices(q.spark, N, N, pts)) return;
+  float pts[N], ext[N];
+  if (!stretchPrices(q.spark, N, N, pts, q.sparkExt, ext)) return;
   float lo = INFINITY, hi = -INFINITY;
   for (float v : pts) { lo = min(lo, v); hi = max(hi, v); }
   if (hi - lo < 1e-6f) { lo -= 1; hi += 1; }  // flat: draw it across the middle
@@ -139,12 +179,14 @@ static void drawSparkline(const StockQuote& q, float t) {
     for (int x = SPARK_X; x <= RIGHT; x += 2) pixel(x, y, Colors::DimGray);
   }
 
-  uint16_t line = !q.marketOpen ? Colors::Blue : (q.change < 0 ? Colors::Red : Colors::Green);
-  uint16_t fill = scaleColor(line, 0.3f);
+  // (Extended hours, with the setting on: those columns fade into blue.)
   int prevY = -1;
   for (int i = 0; i < N; i++) {
+    float rgbL[3];
+    chartColor(q, ext[i], rgbL);
+    uint16_t line = rgb(rgbL[0], rgbL[1], rgbL[2]), fill = scaleColor(line, 0.3f);
     int x = SPARK_X + i, y = yOf(pts[i]);
-    if (q.marketOpen) {
+    if (quoteLive(q)) {
       for (int yy = y + 1; yy < SPARK_Y + SPARK_H; yy++) pixel(x, yy, fill);
     }
     // Join to the previous column with a vertical run, so steep moves stay connected.
@@ -152,7 +194,7 @@ static void drawSparkline(const StockQuote& q, float t) {
     for (int yy = a; yy <= b; yy++) pixel(x, yy, line);
     prevY = y;
   }
-  if (q.marketOpen) pulseDot(RIGHT, prevY, q, t);
+  if (quoteLive(q)) pulseDot(RIGHT, prevY, q, t);
 }
 
 // The change row: the percentage, and the dollar change it can slide over to (points for an
@@ -201,7 +243,7 @@ bool stockTrendStyle(const StockQuote& q) {
 }
 
 bool stockSparkShown(const StockQuote& q) {
-  return !stockTrendStyle(q) && settings.stockLayout == 0 && settings.sparkline && q.ok && q.hasSpark && q.marketOpen;  // (closed: nothing flashes)
+  return !stockTrendStyle(q) && settings.stockLayout == 0 && settings.sparkline && q.ok && q.hasSpark && quoteLive(q);  // (closed: nothing flashes)
 }
 
 // The trend screen's change, top-right: the percentage and the points it can slide over to
@@ -274,7 +316,6 @@ static void drawIndexTrend(const StockQuote& q, float swap, int nameOffset, floa
 // seconds after its screen started sliding in (-1 = drawn and still): see the "Indices trend"
 // notes above. Used by Indices trend and by stocks laid out side by side.
 static void drawTrendChart(const StockQuote& q, float trendT, int TREND_TOP, int TREND_BOTTOM) {
-  uint16_t c = q.change > 0 ? Colors::Green : (q.change < 0 ? Colors::Red : Colors::Gray);
   const int N = PANEL_W;  // the chart runs to the panel's edges
   float prevClose = q.price - q.change;
   float lo = prevClose, hi = prevClose;
@@ -286,8 +327,8 @@ static void drawTrendChart(const StockQuote& q, float trendT, int TREND_TOP, int
   for (int x = 0; x < PANEL_W; x += 2) pixel(x, baseY, Colors::DimGray);
 
   // The prices so far, stretched across the full width (stretchPrices).
-  float line[N];
-  if (!stretchPrices(q.trend, StockQuote::TREND_COLS, N, line)) return;
+  float line[N], ext[N];
+  if (!stretchPrices(q.trend, StockQuote::TREND_COLS, N, line, q.trendExt, ext)) return;
 
   // How much of it is drawn: the full width over TREND_DRAW_S along an ease shaped like a CSS
   // cubic-bezier(0.45, 0, 0.2, 1): a gentle start, a sweep across, then a long, steadily
@@ -308,23 +349,22 @@ static void drawTrendChart(const StockQuote& q, float trendT, int TREND_TOP, int
   float dt = trendT < 0 ? -1 : trendT - TREND_DELAY_S;
   float u = trendT < 0 ? 1 : constrain(dt / TREND_DRAW_S, 0.0f, 1.0f);
   float drawn = u >= 1 ? N : bz(solve(u, true), Y1, Y2) * N;
-  // While the market is closed the chart turns blue (blue = closed, like the small sparkline),
-  // with a dim blue fill, and nothing flashes.
-  uint16_t lineC = q.marketOpen ? c : Colors::Blue;
-  uint16_t fill = scaleColor(lineC, q.marketOpen ? 0.28f : 0.3f);
+  // While nothing's live the chart turns blue (blue = closed, like the small sparkline), with
+  // a dim blue fill, and nothing flashes. Pre-market and after-hours columns (with the setting
+  // on) fade from the day's color into blue (chartColor).
+  float fillK = quoteLive(q) ? 0.28f : 0.3f;
   // A bright trail: each column is drawn very bright (the line lifted a little toward white, the fill
   // much stronger) and fades to its usual brightness over TREND_TRAIL_S after it's drawn, so
   // the leading part of the line glows and the glow follows the tip across.
-  auto unpack = [](uint16_t v, float* o) {
-    o[0] = ((v >> 11) & 31) * 255 / 31.0f; o[1] = ((v >> 5) & 63) * 255 / 63.0f; o[2] = (v & 31) * 255 / 31.0f;
-  };
   float lineRGB[3], fillRGB[3], hotLine[3], hotFill[3];
-  unpack(lineC, lineRGB);
-  unpack(fill, fillRGB);
-  for (int k = 0; k < 3; k++) {
-    hotLine[k] = lineRGB[k] + (255 - lineRGB[k]) * 0.3f;  // (more would turn red pink)
-    hotFill[k] = lineRGB[k] * 0.75f;
-  }
+  auto colorsAt = [&](int i) {
+    chartColor(q, ext[i], lineRGB);
+    for (int k = 0; k < 3; k++) {
+      fillRGB[k] = lineRGB[k] * fillK;
+      hotLine[k] = lineRGB[k] + (255 - lineRGB[k]) * 0.3f;  // (more would turn red pink)
+      hotFill[k] = lineRGB[k] * 0.75f;
+    }
+  };
   auto mix = [](const float* a, const float* b, float k, float level) {
     return rgb((a[0] + (b[0] - a[0]) * k) * level, (a[1] + (b[1] - a[1]) * k) * level, (a[2] + (b[2] - a[2]) * k) * level);
   };
@@ -339,6 +379,7 @@ static void drawTrendChart(const StockQuote& q, float trendT, int TREND_TOP, int
       float age = f < 1 ? 0 : max(0.0f, dt - doneAt * TREND_DRAW_S);
       heat = 1 - smootherstep(age / TREND_TRAIL_S);
     }
+    colorsAt(i);
     uint16_t lc = mix(lineRGB, hotLine, heat, f), fc = mix(fillRGB, hotFill, heat, f);
     int x = i, y = yOf(line[i]);
     for (int yy = y + 1; yy <= TREND_BOTTOM; yy++) pixel(x, yy, fc);
@@ -349,41 +390,40 @@ static void drawTrendChart(const StockQuote& q, float trendT, int TREND_TOP, int
   }
   // The tip flashes slowly in green or red from the start, and carries on flashing on the
   // latest price once it's drawn (the same flash all along, timed from when it landed).
-  if (lastX < 0 || !q.marketOpen) return;
+  if (lastX < 0 || !quoteLive(q)) return;
   pulseDot(lastX, lastY, q, trendT < 0 ? 0 : trendT);
 }
 
 // ---------- stocks with a full-width sparkline ----------
-// Top row (y=1): the name (left) and the price (right). Under it, right-aligned under the
-// price: the change, signed, in the tiny font (y=10). The rest (rows 17-31) is a sparkline of
-// the session, edge to edge, that draws itself like Indices trend's. The change slides over to
+// Top-left: the name (y=1). Top-right, stacked and right-aligned in the 4x6 number font: the
+// price (y=1) and the change, signed (y=8). The rest (rows 15-31) is a sparkline of the
+// session, edge to edge, that draws itself like Indices trend's. The change slides over to
 // the dollar change (points for an index) and back when "% and $" is on.
-static const int SIDE_CHANGE_Y = 10, SIDE_CHART_TOP = 17;
+static const int SIDE_PRICE_Y = 1, SIDE_CHANGE_Y = 8, SIDE_CHART_TOP = 15;
 
 bool stockSideStyle(const StockQuote& q) { return !stockTrendStyle(q) && settings.sparkline && settings.stockLayout == 1; }
 
-// The top row's pieces: the price in the number font (bold falls back to regular), and the
-// name in the label's font with whatever room is left (2px apart). When the name doesn't fit:
-// a price over 1,000 drops its cents (6,939), then the name goes tiny, then a price over 100
-// drops its cents, then the price goes tiny too.
-struct SideRow { String price, pct, dollars; Font pf, lf; int labelRoom, field; };
+// The pieces: the price and the change (and its field, as wide as the wider of the
+// percentage and the dollar change), and the name in the label's font with whatever room the
+// wider of the price and the change leaves (2px apart). When the name doesn't fit: a price
+// over 1,000 drops its cents (6,939), then the name goes tiny, then a price over 100 drops
+// its cents.
+struct SideRow { String price, pct, dollars; Font lf; int labelRoom, field; };
 static SideRow sideRow(const StockQuote& q) {
   SideRow r;
   const char* sign = q.change < 0 ? "-" : "+";
   r.pct = String(sign) + String(fabsf(q.changePct), 2) + "%";
   r.dollars = String(sign) + (q.symbol.startsWith("^") ? "" : "$") + formatPrice(fabsf(q.change));
-  r.field = max(textWidth(r.pct, Font::Tiny), settings.changeSwap ? textWidth(r.dollars, Font::Tiny) : 0);
+  r.field = max(textWidth(r.pct, Font::Mid), settings.changeSwap ? textWidth(r.dollars, Font::Mid) : 0);
 
   String label = stockLabel(q);
   r.price = formatPrice(q.price);
-  r.pf = fitting(r.price, WIDTH, numberFont());
-  auto room = [&] { return WIDTH - textWidth(r.price, r.pf) - 2; };
+  auto room = [&] { return WIDTH - max(textWidth(r.price, Font::Mid), r.field) - 2; };
   auto fits = [&] { return textWidth(label, r.lf) <= room(); };
   r.lf = fitting(label, room(), labelFont());
   if (!fits() && q.price >= 1000) r.price = withCommas(lroundf(q.price));
   if (!fits()) r.lf = Font::Tiny;
   if (!fits() && q.price >= 100) r.price = withCommas(lroundf(q.price));
-  if (!fits()) r.pf = Font::Tiny;
   r.labelRoom = max(0, room());
   return r;
 }
@@ -392,7 +432,7 @@ static void drawStockSide(const StockQuote& q, float swap, int nameOffset, float
   clear();
   String label = stockLabel(q);
   SideRow r = sideRow(q);
-  int ly = r.lf == Font::Tiny ? 2 : 1;  // (tiny text sits level with the bottom of the price)
+  int ly = r.lf == Font::Tiny ? 2 : 1;
   int lap = stockNameLap(q);
   if (lap > 0 && nameOffset > 0 && nameOffset < lap) {
     drawNameRun(LEFT, LEFT + r.labelRoom - 1, ly, label, q.name, nameOffset, Colors::White, r.lf);
@@ -403,20 +443,20 @@ static void drawStockSide(const StockQuote& q, float swap, int nameOffset, float
     text(LEFT, 13, "loading...", Colors::DimGray, Font::Tiny);
     return;
   }
-  text(RIGHT + 1 - textWidth(r.price, r.pf), r.pf == Font::Tiny ? 2 : 1, r.price, Colors::White, r.pf);
+  text(RIGHT + 1 - textWidth(r.price, Font::Mid), SIDE_PRICE_Y, r.price, Colors::White, Font::Mid);
 
   uint16_t c = q.change > 0 ? Colors::Green : (q.change < 0 ? Colors::Red : Colors::Gray);
   int cx = RIGHT + 1 - r.field, cy = SIDE_CHANGE_Y;
   rollSign(q.change < 0 ? -1 : 1);
   if (swap <= 0) {
-    text(RIGHT + 1 - textWidth(r.pct, Font::Tiny), cy, r.pct, c, Font::Tiny);
+    text(RIGHT + 1 - textWidth(r.pct, Font::Mid), cy, r.pct, c, Font::Mid);
   } else {
     int dist = r.field + SWAP_GAP;
     int shift = swap >= 1 ? dist : (int)lroundf(swap * dist);
-    if (shift < dist) text(RIGHT + 1 - textWidth(r.pct, Font::Tiny) - shift, cy, r.pct, c, Font::Tiny);
-    text(RIGHT + 1 - textWidth(r.dollars, Font::Tiny) - shift + dist, cy, r.dollars, c, Font::Tiny);
-    fillRect(0, cy, cx, 6, 0);  // outside the field
-    fillRect(RIGHT + 1, cy, PANEL_W - RIGHT - 1, 6, 0);
+    if (shift < dist) text(RIGHT + 1 - textWidth(r.pct, Font::Mid) - shift, cy, r.pct, c, Font::Mid);
+    text(RIGHT + 1 - textWidth(r.dollars, Font::Mid) - shift + dist, cy, r.dollars, c, Font::Mid);
+    fillRect(0, cy, cx, 7, 0);  // outside the field
+    fillRect(RIGHT + 1, cy, PANEL_W - RIGHT - 1, 7, 0);
   }
   rollSign(1);
 
@@ -801,6 +841,42 @@ void drawClock(float animT) {
 // ---------- markets ----------
 // Title y=1, then two columns of three exchanges at y=11, 18, 25 (tiny glyphs end at y=29).
 // Each row: a dot (green = open, red = closed), then the exchange name.
+
+// World time, list style: "WORLD TIME" on top, then the places. Up to three: one per row, a
+// dot (amber by day, blue by night), the label, and the time on the right in the number font
+// with AM / PM. Four to six: two columns of three, each place its label and the time (no AM /
+// PM: the time itself is amber by day and blue by night).
+void drawWorldTime(const std::vector<WorldTimeItem>& zones) {
+  clear();
+  text(LEFT, 1, fit("WORLD TIME", WIDTH, labelFont()), Colors::White, fitting("WORLD TIME", WIDTH, labelFont()));
+  time_t now = time(nullptr);
+  bool known = now >= 1700000000;  // before NTP sync: gray dots, no times
+  const int rows[3] = {11, 18, 25};
+  int n = min((int)zones.size(), WORLD_TIME_MAX);
+  for (int k = 0; k < n; k++) {
+    int zi = worldZoneIndex(zones[k].zone);
+    if (zi < 0) continue;
+    String label = zones[k].label.isEmpty() ? String(WORLD_ZONES[zi].id) : zones[k].label;
+    ZoneTime zt = zoneLocal(zi, now);
+    uint16_t c = !known ? Colors::DimGray : zt.day ? Colors::Amber : Colors::Blue;
+    String clock = zoneClock(zt);
+    if (n <= 3) {
+      int y = rows[k];
+      dot(LEFT, y, c);
+      int tw = textWidth(clock, Font::Mid) + 2 + textWidth(zoneAmPm(zt), Font::Tiny);
+      text(LEFT + 7, y, fit(label, WIDTH - 7 - tw - 2, Font::Tiny), Colors::White, Font::Tiny);
+      if (!known) continue;
+      int x = RIGHT + 1 - tw;
+      text(x, y - 1, clock, Colors::White, Font::Mid);
+      text(x + textWidth(clock, Font::Mid) + 2, y, zoneAmPm(zt), Colors::White, Font::Tiny);
+    } else {
+      int x = LEFT + (k / 3) * 31, y = rows[k % 3], cell = 29;
+      int tw = known ? textWidth(clock, Font::Tiny) : 0;
+      text(x, y, fit(label, cell - tw - 2, Font::Tiny), Colors::White, Font::Tiny);
+      if (known) text(x + cell - tw, y, clock, c, Font::Tiny);
+    }
+  }
+}
 
 void drawMarkets() {
   clear();

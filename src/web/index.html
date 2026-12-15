@@ -221,11 +221,14 @@ body.drag-active { user-select: none; -webkit-user-select: none; }
           <div class="hint">A chart of the trading session, stretched across its width whatever the time of day: green or red with a soft fill while the market is open, blue (the last session) while it's closed. While the market is open its latest price flashes slowly, green if the stock is up and red if it's down. Off shows the name, the price and the change on rows of their own, with a moon in the corner while the market is closed.</div></label>
           <div class="ctl"><label class="switch"><input type="checkbox" id="sparkline"><span></span></label></div></div>
         <div class="field" id="stockLayoutField"><label for="stockLayout">Sparkline style
-          <div class="hint"><b>Small sparkline</b>: the name, the price and the change on rows of their own, with a small sparkline in the top-right corner. <b>Full-width sparkline</b>: the price moves up beside the name, with just the change under it, which leaves most of the screen for a full-width sparkline that draws itself as the stock slides in.</div></label>
+          <div class="hint"><b>Small sparkline</b>: the name, the price and the change on rows of their own, with a small sparkline in the top-right corner. <b>Full-width sparkline</b>: the price and the change stack in the top-right corner, beside the name, which leaves most of the screen for a full-width sparkline that draws itself as the stock slides in.</div></label>
           <div class="ctl"><select id="stockLayout">
             <option value="0">Small sparkline</option>
             <option value="1">Full-width sparkline</option>
           </select></div></div>
+        <div class="field"><label for="extendedHours">Pre-market and after-hours
+          <div class="hint">Keeps prices coming from 4:00 AM to 8:00 PM New York time, not just during the regular session (9:30 to 4:00). Outside the regular session the price is the latest pre-market or after-hours trade. The sparkline shows pre-market alone before the open, and the day's session followed by after-hours (in blue, fading in from the day's green or red) after the close, with the latest price flashing blue. Thin trading: prices can jump. Indices don't trade then, so they stop at the close.</div></label>
+          <div class="ctl"><label class="switch"><input type="checkbox" id="extendedHours"><span></span></label></div></div>
         <div class="field" style="margin-top:8px"><label for="indexStyle">Indices
           <div class="hint">For index symbols (the ones starting with ^, like ^GSPC or ^DJI). <b>Indices trend</b> fills the screen with a chart of the day that draws itself from left to right as the index slides in: green when it's up, red when it's down, with yesterday's close as a dotted line, the index name top-left and the change top-right (sliding over to the points too, when the dollar change is on). Built for a glance across the room.</div></label>
           <div class="ctl"><select id="indexStyle">
@@ -339,6 +342,40 @@ body.drag-active { user-select: none; -webkit-user-select: none; }
         <div class="field"><label for="marketsWhenUsClosed">Only while US markets are closed
           <div class="hint">Hides this screen during NYSE trading hours (9:30 AM to 4 PM Eastern, weekdays), so it only appears overnight and on weekends.</div></label>
           <div class="ctl"><label class="switch"><input type="checkbox" id="marketsWhenUsClosed"><span></span></label></div></div>
+        </div>
+      </div>
+    </section>
+
+    <section class="screen" data-key="worldtime">
+      <div class="screen-head">
+        <button class="grip" type="button" aria-label="Drag to reorder World time"></button>
+        <button class="expander" type="button" aria-expanded="false">
+          <span class="screen-title"><h2>World time</h2><span class="sub" id="worldtimeSummary"></span></span>
+          <i class="chev" aria-hidden="true"></i>
+        </button>
+        <label class="switch" title="Show world time"><input type="checkbox" id="worldTimeEnabled"><span></span></label>
+      </div>
+      <div class="screen-body" hidden>
+        <p class="hint" style="margin-top:0">The time in up to six places, from the standard GMT list. Daylight saving is followed for each place on its own. Amber means daytime there (6 AM to 6 PM), blue nighttime.</p>
+        <div id="worldTimeFields">
+        <ul class="list" id="zoneList"></ul>
+        <div class="field" style="display:block;border:0;padding-bottom:0"><label for="zoneSearch">Add a city
+          <div class="hint">Its dot goes on that city, and its time zone is found for you.</div></label>
+          <input type="text" id="zoneSearch" placeholder="Search a city, e.g. Atlanta…" autocomplete="off" style="margin-top:8px;width:100%">
+          <div class="results" id="zoneResults"></div>
+          <p class="hint" id="zoneSearchNote"></p></div>
+        <label class="hint" for="zoneSelect" style="display:block;margin-top:4px">Or pick a time zone from the GMT list:</label>
+        <form class="add" id="zoneForm">
+          <select id="zoneSelect" aria-label="Time zone"></select>
+          <button class="btn primary" type="submit">Add</button>
+        </form>
+        <p class="hint">The label is what shows on the panel (up to about 5 characters); blank uses the short code.</p>
+        <div class="field"><label for="worldTimeStyle">Style</label>
+          <div class="ctl"><select id="worldTimeStyle">
+            <option value="1">Globe</option>
+            <option value="0">List</option>
+          </select></div></div>
+        <p class="hint" id="worldTimeStyleHint"></p>
         </div>
       </div>
     </section>
@@ -552,8 +589,8 @@ function iconBtns(arr, i, rerender) {
 function fmtPrice(p) { return p.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 }); }
 
 // ---------- screens: summaries, expand / collapse, drag to reorder ----------
-const SCREEN_KEYS = ['clock', 'weather', 'stocks', 'movers', 'markets', 'games'];  // default order
-const ENABLED = { clock: 'clockEnabled', weather: 'weatherEnabled', stocks: 'stocksEnabled', movers: 'moversEnabled', markets: 'marketsEnabled', games: 'sportsEnabled' };
+const SCREEN_KEYS = ['clock', 'weather', 'stocks', 'movers', 'markets', 'worldtime', 'games'];  // default order
+const ENABLED = { clock: 'clockEnabled', weather: 'weatherEnabled', stocks: 'stocksEnabled', movers: 'moversEnabled', markets: 'marketsEnabled', worldtime: 'worldTimeEnabled', games: 'sportsEnabled' };
 const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
 
 function renderSummaries() {
@@ -561,7 +598,7 @@ function renderSummaries() {
   const zone = ZONES.find(([v]) => v === cfg.tz)?.[1] || cfg.tz;
   $('clockSummary').textContent = `12-hour · ${zone}` + (cfg.clockColorOn ? ' · custom color' : '');
   $('stocksSummary').textContent = (cfg.stocks.length ? plural(cfg.stocks.length, 'symbol', 'symbols') : 'No symbols yet') +
-    (!cfg.sparkline ? '' : cfg.stockLayout == 1 ? ' · full-width sparklines' : ' · sparklines') + (cfg.changeSwap ? ' · % and $' : '') + (cfg.stockNames ? ' · full names' : '') + (cfg.indexStyle == 1 ? ' · indices trend' : '');
+    (!cfg.sparkline ? '' : cfg.stockLayout == 1 ? ' · full-width sparklines' : ' · sparklines') + (cfg.extendedHours ? ' · after hours' : '') + (cfg.changeSwap ? ' · % and $' : '') + (cfg.stockNames ? ' · full names' : '') + (cfg.indexStyle == 1 ? ' · indices trend' : '');
   const extras = [cfg.weatherHours && 'next hours', cfg.weatherDays && '3-day'].filter(Boolean);
   $('weatherSummary').textContent = (cfg.weatherPlace || 'No location yet') + (cfg.weatherCelsius ? ' · °C' : ' · °F') +
     (extras.length ? ' · ' + extras.join(', ') : '');
@@ -577,6 +614,11 @@ function renderSummaries() {
   $('marketsStyleHint').textContent = cfg.marketsStyle == 1
     ? 'A turning globe that stops on New York, then London and Frankfurt, then Tokyo, Hong Kong and Shanghai. Each stop lists its exchanges, with a dot on the globe for each: green and pulsing while open, blue while closed. The dark side is where it is night right now. One turn takes about 28 seconds, so this screen stays up longer than the others.'
     : 'All six exchanges at once, in two columns.';
+  const nz = (cfg.worldZones || []).length;
+  $('worldtimeSummary').textContent = (cfg.worldTimeStyle == 1 ? 'Globe' : 'List') + ' · ' + (nz ? plural(nz, 'place', 'places') : 'No places yet');
+  $('worldTimeStyleHint').textContent = cfg.worldTimeStyle == 1
+    ? 'The World markets globe (its land, sea and outline settings apply here too), stopping on your places from west to east, up to two at a stop. Each stop lists its places with the time there. The globe tilts to face each stop, so places in the southern hemisphere show too.'
+    : 'All your places at once: one per row with AM / PM for up to three; for four to six, two columns, with the time itself amber by day and blue by night.';
   const live = (status?.games || []).filter(g => g.state === 'in').length;
   $('gamesSummary').textContent = (cfg.teams.length ? plural(cfg.teams.length, 'team', 'teams') : 'No teams yet') +
     (cfg.teamNames ? ' · full names' : '') + (live ? ` · ${live} live now` : '');
@@ -777,7 +819,7 @@ $('teamSearch').addEventListener('input', searchTeams);
 
 // ---------- display / night / device ----------
 function bindToggle(id) {
-  $(id).addEventListener('change', () => { cfg[id] = $(id).checked; if (id === 'nightEnabled') syncNight(); if (id === 'marketsEnabled') syncMarkets(); if (id === 'sparkline') syncSparkline(); if (id === 'weatherEnabled') syncWeather(); dirty(); });
+  $(id).addEventListener('change', () => { cfg[id] = $(id).checked; if (id === 'nightEnabled') syncNight(); if (id === 'marketsEnabled') syncMarkets(); if (id === 'worldTimeEnabled') syncWorldTime(); if (id === 'sparkline') syncSparkline(); if (id === 'weatherEnabled') syncWeather(); dirty(); });
 }
 function bindNumber(id, labelId) {
   $(id).addEventListener('input', () => {
@@ -790,12 +832,118 @@ function pctLabel(v) { return v === 0 ? 'Off' : Math.round(v / 2.55) + '%'; }
 function syncNight() { $('nightFields').style.opacity = cfg.nightEnabled ? 1 : .45; }
 function syncSparkline() { $('stockLayoutField').hidden = !cfg.sparkline; }  // (the style is for the sparkline)
 function syncMarkets() { $('marketsFields').style.opacity = cfg.marketsEnabled ? 1 : .45; }
+function syncWorldTime() { $('worldTimeFields').style.opacity = cfg.worldTimeEnabled ? 1 : .45; }
 function syncWeather() { $('weatherFields').style.opacity = cfg.weatherEnabled ? 1 : .45; }
 $('moversStyle').addEventListener('change', () => { cfg.moversStyle = +$('moversStyle').value; dirty(); });
 $('indexStyle').addEventListener('change', () => { cfg.indexStyle = +$('indexStyle').value; dirty(); });
 $('stockLayout').addEventListener('change', () => { cfg.stockLayout = +$('stockLayout').value; dirty(); });
 $('moversCount').addEventListener('change', () => { cfg.moversCount = +$('moversCount').value; dirty(); });
 $('marketsStyle').addEventListener('change', () => { cfg.marketsStyle = +$('marketsStyle').value; dirty(); });
+$('worldTimeStyle').addEventListener('change', () => { cfg.worldTimeStyle = +$('worldTimeStyle').value; dirty(); });
+
+// ---------- world time ----------
+// The standard GMT list comes from the ticker (/api/zones), so it matches what it can show.
+let worldZones = [];
+const WORLD_TIME_MAX = 6;
+function zoneNow(z) {
+  try { return new Date().toLocaleTimeString([], { hour: 'numeric', minute: '2-digit', timeZone: z.iana }); } catch { return ''; }
+}
+function renderZones() {
+  if (!cfg) return;
+  cfg.worldZones = cfg.worldZones || [];
+  const list = $('zoneList'); list.replaceChildren();
+  if (!cfg.worldZones.length) list.append(el('li', { class: 'empty' }, 'No places yet: add one below.'));
+  cfg.worldZones.forEach((w, i) => {
+    const z = worldZones.find(z => z.id === w.zone);
+    const label = el('input', { type: 'text', class: 'label-input', placeholder: w.zone, maxlength: '6', value: w.label || '' });
+    label.addEventListener('input', () => { w.label = label.value.toUpperCase(); dirty(); });
+    const now = z ? `${zoneNow(z)} there now` : '';
+    list.append(el('li', { class: 'row' },
+      el('div', { class: 'main' }, el('div', { class: 'title' }, w.city || (z ? z.name : w.zone)),
+        el('div', { class: 'meta' }, w.city && z ? `${z.name} · ${now}` : now)),
+      label, iconBtns(cfg.worldZones, i, renderZones)));
+  });
+  const sel = $('zoneSelect'), keep = sel.value;
+  sel.replaceChildren(...worldZones.filter(z => !cfg.worldZones.some(w => w.zone === z.id)).map(z => new Option(z.name, z.id)));
+  if ([...sel.options].some(o => o.value === keep)) sel.value = keep;
+  const full = cfg.worldZones.length >= WORLD_TIME_MAX;
+  sel.disabled = full;
+  $('zoneSearch').disabled = full;
+  $('zoneSearch').placeholder = full ? 'Six places is the most' : 'Search a city, e.g. Atlanta…';
+  $('zoneForm').querySelector('button').disabled = full;
+  if (full) sel.replaceChildren(new Option('Six places is the most', ''));
+}
+$('zoneForm').addEventListener('submit', (e) => {
+  e.preventDefault();
+  const id = $('zoneSelect').value;
+  if (!id || cfg.worldZones.length >= WORLD_TIME_MAX) return;
+  cfg.worldZones.push({ zone: id, label: '' });
+  renderZones(); dirty();
+});
+fetch('/api/zones', { cache: 'no-cache' }).then(r => r.json()).then(z => { worldZones = z; renderZones(); }).catch(() => {});
+
+// A city's own time zone (the tz database name the search gives) matched to one on the GMT
+// list: the one whose UTC offset is the same every day for the next year, so daylight saving
+// starts and ends on the same days. Its own name first if it's on the list; otherwise, of the
+// zones that match, the one whose city is nearest.
+const offsetFmt = {};
+function utcOffset(iana, d) {
+  const f = offsetFmt[iana] ||= new Intl.DateTimeFormat('en-US', { timeZone: iana, timeZoneName: 'longOffset' });
+  const name = f.formatToParts(d).find(p => p.type === 'timeZoneName')?.value || 'GMT';
+  const m = name.match(/GMT([+-])(\d+)(?::(\d+))?/);
+  return m ? (m[1] === '-' ? -1 : 1) * (+m[2] * 60 + +(m[3] || 0)) : 0;
+}
+function matchZone(iana, lat, lon) {
+  if (!iana) return null;
+  const exact = worldZones.find(z => z.iana === iana);
+  if (exact) return exact;
+  const days = [];
+  for (let k = 0; k < 370; k += 1) days.push(new Date(Date.now() + k * 86400000));
+  let theirs;
+  try { theirs = days.map(d => utcOffset(iana, d)); } catch { return null; }
+  const fits = worldZones.filter(z => days.every((d, k) => utcOffset(z.iana, d) === theirs[k]));
+  const far = (z) => { const r = Math.PI / 180;
+    return Math.acos(Math.min(1, Math.sin(lat * r) * Math.sin(z.lat * r) + Math.cos(lat * r) * Math.cos(z.lat * r) * Math.cos((lon - z.lon) * r))); };
+  return fits.sort((a, b) => far(a) - far(b))[0] || null;
+}
+// A short label from a city's name: "San Francisco" -> "SF", "Atlanta" -> "ATL".
+function cityLabel(name) {
+  // (Small words such as "de" in "Rio de Janeiro" don't count.)
+  const words = name.replace(/[^\p{L}\s]/gu, '').trim().split(/\s+/).filter(w => w && w[0] === w[0].toUpperCase());
+  if (words.length > 1) return words.map(w => w[0]).join('').slice(0, 4).toUpperCase();
+  return (words[0] || '').slice(0, 3).toUpperCase();
+}
+let zoneTimer;
+$('zoneSearch').addEventListener('input', () => { clearTimeout(zoneTimer); zoneTimer = setTimeout(searchCities, 300); });
+async function searchCities() {
+  const q = $('zoneSearch').value.trim(), box = $('zoneResults');
+  $('zoneSearchNote').textContent = '';
+  if (q.length < 2) { box.replaceChildren(); return; }
+  let hits = [];
+  try {
+    const r = await fetch('https://geocoding-api.open-meteo.com/v1/search?count=8&language=en&format=json&name=' + encodeURIComponent(q));
+    hits = (await r.json()).results || [];
+  } catch {
+    if ($('zoneSearch').value.trim() === q) box.replaceChildren(el('div', { class: 'result' }, 'Couldn\'t search right now. Try again in a moment.'));
+    return;
+  }
+  if ($('zoneSearch').value.trim() !== q) return;  // a newer search is running
+  box.replaceChildren(...hits.map(h => {
+    const where = [h.admin1, h.country_code === 'US' ? '' : h.country].filter(Boolean).join(', ');
+    const label = where ? `${h.name}, ${where}` : h.name;
+    return el('button', { class: 'result', type: 'button', onclick: () => {
+      const z = matchZone(h.timezone, h.latitude, h.longitude);
+      $('zoneSearch').value = ''; box.replaceChildren();
+      if (!z) { $('zoneSearchNote').textContent = `${h.name}'s time zone (${h.timezone || 'unknown'}) isn't on the GMT list. Pick the nearest one from the list below.`; return; }
+      if (cfg.worldZones.length >= WORLD_TIME_MAX) return;
+      cfg.worldZones.push({ zone: z.id, label: cityLabel(h.name), city: label,
+        lat: Math.round(h.latitude * 1e3) / 1e3, lon: Math.round(h.longitude * 1e3) / 1e3 });
+      renderZones(); dirty();
+    } }, el('span', { style: 'flex:1' }, label), el('span', { class: 'meta' }, h.country_code || ''));
+  }));
+  if (!hits.length) box.replaceChildren(el('div', { class: 'result' }, 'No matches'));
+}
+setInterval(() => { if (!$('zoneList').closest('.screen-body').hidden) renderZones(); }, 30000);
 
 // Globe: land and sea colors and brightness, closed color, which exchanges it visits.
 // Bits follow the ticker's exchange order (markets.h): JPX, HKEX, SSE, XETRA, LSE, NYSE.
@@ -869,7 +1017,7 @@ function syncScroll() { $('speedField').style.opacity = cfg.scrollEnabled ? 1 : 
 const SLIDE_STRETCH = 1.15;
 function scrollLabel(speed) { return (68 / speed * SLIDE_STRETCH).toFixed(1) + ' s'; }
 const smootherstep = (t) => { t = Math.min(1, Math.max(0, t)); return t * t * t * (t * (6 * t - 15) + 10); };
-['stocksEnabled', 'sparkline', 'changeSwap', 'stockNames', 'teamNames', 'sportsEnabled', 'clockEnabled', 'weatherEnabled', 'weatherHours', 'weatherDays', 'marketsEnabled', 'marketsWhenUsClosed', 'globeOutline', 'moversEnabled', 'focusLive', 'nightEnabled', 'scrollEnabled', 'celebrate', 'autoUpdate'].forEach(bindToggle);
+['stocksEnabled', 'sparkline', 'extendedHours', 'changeSwap', 'stockNames', 'teamNames', 'sportsEnabled', 'clockEnabled', 'weatherEnabled', 'weatherHours', 'weatherDays', 'marketsEnabled', 'marketsWhenUsClosed', 'worldTimeEnabled', 'globeOutline', 'moversEnabled', 'focusLive', 'nightEnabled', 'scrollEnabled', 'celebrate', 'autoUpdate'].forEach(bindToggle);
 $('scrollEnabled').addEventListener('change', syncScroll);
 bindNumber('rotateSeconds');
 $('scrollSpeed').addEventListener('input', () => {
@@ -929,11 +1077,12 @@ for (let h = 0; h < 24; h++) {
 ZONES.forEach(([v, l]) => $('tz').append(new Option(l, v)));
 
 function fillForm() {
-  ['stocksEnabled', 'sparkline', 'changeSwap', 'stockNames', 'teamNames', 'sportsEnabled', 'clockEnabled', 'weatherEnabled', 'weatherHours', 'weatherDays', 'marketsEnabled', 'marketsWhenUsClosed', 'globeOutline', 'moversEnabled', 'focusLive', 'nightEnabled', 'scrollEnabled', 'celebrate', 'autoUpdate'].forEach(id => $(id).checked = !!cfg[id]);
+  ['stocksEnabled', 'sparkline', 'extendedHours', 'changeSwap', 'stockNames', 'teamNames', 'sportsEnabled', 'clockEnabled', 'weatherEnabled', 'weatherHours', 'weatherDays', 'marketsEnabled', 'marketsWhenUsClosed', 'worldTimeEnabled', 'globeOutline', 'moversEnabled', 'focusLive', 'nightEnabled', 'scrollEnabled', 'celebrate', 'autoUpdate'].forEach(id => $(id).checked = !!cfg[id]);
   $('moversStyle').value = String(cfg.moversStyle ?? 0);
   $('indexStyle').value = String(cfg.indexStyle ?? 0);
   $('stockLayout').value = String(cfg.stockLayout ?? 0);
   $('marketsStyle').value = String(cfg.marketsStyle ?? 1);
+  $('worldTimeStyle').value = String(cfg.worldTimeStyle ?? 1);
   for (const part of ['Land', 'Sea']) {
     $('globe' + part).value = (cfg['globe' + part] || '#FFFFFF').toLowerCase();
     $('globe' + part + 'Level').value = cfg['globe' + part + 'Level'] ?? 0;
@@ -965,7 +1114,7 @@ function fillForm() {
   $('finnhubKey').placeholder = cfg.hasFinnhubKey ? 'Saved — type to replace' : 'Not set';
   applyOrder();
   $('weatherCelsius').value = cfg.weatherCelsius ? '1' : '0';
-  syncNight(); syncScroll(); syncMarkets(); syncWeather(); syncSparkline(); renderStocks(); renderTeams(); dirty();
+  syncNight(); syncScroll(); syncMarkets(); syncWorldTime(); syncWeather(); syncSparkline(); renderStocks(); renderZones(); renderTeams(); dirty();
 }
 
 // ---------- save / actions ----------
@@ -1118,7 +1267,7 @@ $('textColorOn').addEventListener('change', (e) => {
 // weather screen...) and slides to the next, like the panel. It never touches the panel.
 const PREVIEW_LOOK = ['textColorOn', 'textColor', 'clockColorOn', 'clockColor', 'sparkline', 'changeSwap', 'stockNames', 'teamNames', 'indexStyle', 'stockLayout',
   'marketsStyle', 'globeOutline', 'globeLand', 'globeLandLevel', 'globeSea', 'globeSeaLevel', 'globeClosed',
-  'globeMarkets', 'moversStyle', 'moversCount', 'boldText', 'rotateSeconds', 'scrollSpeed'];
+  'globeMarkets', 'worldTimeStyle', 'worldZones', 'moversStyle', 'moversCount', 'boldText', 'rotateSeconds', 'scrollSpeed'];
 const PV_W = 64, PV_H = 32, PV_GAP = 4, PV_DOT = 8;  // canvas pixels per LED
 const pvLook = () => Object.fromEntries(PREVIEW_LOOK.map(k => [k, cfg[k]]));
 
@@ -1217,6 +1366,7 @@ class PvPlayer {
           : cfg.changeSwap || cfg.stockNames || cfg.sparkline ? moving(q.symbol) : still(q.symbol));  // (an index trend draws its chart; a sparkline's end flashes)
       case 'movers': return [{ key: '#movers', endless: true, dt: 1 / Math.min(30, Math.max(10, cfg.scrollSpeed)) }];
       case 'markets': return [cfg.marketsStyle == 1 ? { key: '#markets', endless: true, dt: 1 / 15 } : still('#markets')];
+      case 'worldtime': return !cfg.worldZones?.length ? [] : [cfg.worldTimeStyle == 1 ? { key: '#worldtime', endless: true, dt: 1 / 15 } : still('#worldtime')];
       case 'text': {  // a few screens, to see the text color and bold text on
         const stock = cfg.stocks[0], game = status?.games?.[0];
         return [still('#clock'), cfg.weatherPlace && still('#weather'), stock && still(stock.symbol),
@@ -1228,7 +1378,7 @@ class PvPlayer {
     return [];
   }
   emptyNote() {
-    return { stocks: 'Add a symbol to see a preview.', games: status ? 'No games within 48 hours to preview.' : 'Loading…' }[this.key] || '';
+    return { stocks: 'Add a symbol to see a preview.', worldtime: 'Add a place to see a preview.', games: status ? 'No games within 48 hours to preview.' : 'Loading…' }[this.key] || '';
   }
   stream(card, from) { return new PvStream(card, from ?? -(card.slide || 0)); }  // (from its slide in)
   tick(now) {

@@ -5,6 +5,7 @@
 #include "weather.h"
 #include "holidays.h"
 #include "movers.h"
+#include "settings.h"
 
 // swap: the change row's slide from the percentage (0) to the dollar change (1), see
 // stockSwapDistance. Anything in between is part-way through the slide.
@@ -28,7 +29,7 @@ bool stockSideStyle(const StockQuote& q);
 bool stockChartDraws(const StockQuote& q);
 static const float TREND_DRAW_S = 3.6f;     // how long an index trend's chart takes to draw
 static const float TREND_PULSE_S = 2.0f;    // one slow flash of the end point
-static const float TREND_TRAIL_S = 1.2f;    // a newly drawn column's glow fades over this
+static const float TREND_TRAIL_S = 1.4f;    // a newly drawn column's glow fades over this
 static const float TREND_DELAY_S = 0.375f;  // from the start of the slide in to the start of the draw
 // How far (in pixels) a stock's change row slides when it swaps from the percentage to the
 // dollar change, so the caller can time the slide at the scroll speed.
@@ -57,6 +58,8 @@ void drawWeatherDays(const WeatherData& w);
 int drawMovers(const MoversData& m, int style, int count, float offset);
 // World stock exchanges, open or closed (see markets.h).
 void drawMarkets();
+// World time, list style (the globe style is in globe.h): the time in each chosen place.
+void drawWorldTime(const std::vector<WorldTimeItem>& zones);
 // Score celebrations: which team's row to emphasise, and how.
 struct GameHighlight {
   enum Side : uint8_t { None, Away, Home } side = None;

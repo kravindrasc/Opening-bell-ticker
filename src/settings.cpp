@@ -1,4 +1,5 @@
 #include "settings.h"
+#include "worldtime.h"
 #include <LittleFS.h>
 
 Settings settings;
@@ -37,6 +38,7 @@ void settingsToJson(const Settings& s, JsonDocument& doc) {
   doc["stockNames"] = s.stockNames;
   doc["indexStyle"] = s.indexStyle;
   doc["stockLayout"] = s.stockLayout;
+  doc["extendedHours"] = s.extendedHours;
   doc["teamNames"] = s.teamNames;
   doc["sportsEnabled"] = s.sportsEnabled;
   JsonArray order = doc["screenOrder"].to<JsonArray>();
@@ -55,6 +57,19 @@ void settingsToJson(const Settings& s, JsonDocument& doc) {
   doc["globeSeaLevel"] = s.globeSeaLevel;
   doc["globeClosed"] = s.globeClosed;
   doc["globeMarkets"] = s.globeMarkets;
+  doc["worldTimeEnabled"] = s.worldTimeEnabled;
+  doc["worldTimeStyle"] = s.worldTimeStyle;
+  JsonArray zones = doc["worldZones"].to<JsonArray>();
+  for (auto& z : s.worldZones) {
+    JsonObject o = zones.add<JsonObject>();
+    o["zone"] = z.zone;
+    o["label"] = z.label;
+    if (!z.city.isEmpty()) {
+      o["city"] = z.city;
+      o["lat"] = z.lat;
+      o["lon"] = z.lon;
+    }
+  }
   doc["moversEnabled"] = s.moversEnabled;
   doc["moversStyle"] = s.moversStyle;
   doc["moversCount"] = s.moversCount;
@@ -116,6 +131,7 @@ bool settingsFromJson(Settings& s, JsonVariantConst in) {
   if (in["changeSwap"].is<bool>()) s.changeSwap = in["changeSwap"];
   if (in["stockNames"].is<bool>()) s.stockNames = in["stockNames"];
   if (in["indexStyle"].is<int>()) s.indexStyle = constrain(in["indexStyle"].as<int>(), 0, 1);
+  if (in["extendedHours"].is<bool>()) s.extendedHours = in["extendedHours"];
   if (in["stockLayout"].is<int>()) s.stockLayout = constrain(in["stockLayout"].as<int>(), 0, 1);
   if (in["teamNames"].is<bool>()) s.teamNames = in["teamNames"];
   if (in["sportsEnabled"].is<bool>()) s.sportsEnabled = in["sportsEnabled"];
@@ -147,6 +163,28 @@ bool settingsFromJson(Settings& s, JsonVariantConst in) {
   if (in["globeLandLevel"].is<int>()) s.globeLandLevel = constrain(in["globeLandLevel"].as<int>(), 0, 100);
   if (in["globeSeaLevel"].is<int>()) s.globeSeaLevel = constrain(in["globeSeaLevel"].as<int>(), 0, 100);
   if (in["globeClosed"].is<int>()) s.globeClosed = constrain(in["globeClosed"].as<int>(), 0, 1);
+  if (in["worldTimeEnabled"].is<bool>()) s.worldTimeEnabled = in["worldTimeEnabled"];
+  if (in["worldTimeStyle"].is<int>()) s.worldTimeStyle = constrain(in["worldTimeStyle"].as<int>(), 0, 1);
+  if (in["worldZones"].is<JsonArrayConst>()) {
+    s.worldZones.clear();
+    for (JsonObjectConst o : in["worldZones"].as<JsonArrayConst>()) {
+      int i = worldZoneIndex(o["zone"] | "");
+      if (i < 0 || (int)s.worldZones.size() >= WORLD_TIME_MAX) continue;
+      String label = o["label"] | "";
+      label.trim();
+      label.toUpperCase();
+      WorldTimeItem item{WORLD_ZONES[i].id, label};
+      String city = o["city"] | "";
+      city.trim();
+      float lat = o["lat"] | NAN, lon = o["lon"] | NAN;
+      if (!city.isEmpty() && lat >= -90 && lat <= 90 && lon >= -180 && lon <= 180) {
+        item.city = city.substring(0, 60);
+        item.lat = lat;
+        item.lon = lon;
+      }
+      s.worldZones.push_back(item);
+    }
+  }
   if (in["globeMarkets"].is<int>()) {
     int m = in["globeMarkets"].as<int>() & 0x3F;
     if (m) s.globeMarkets = m;  // at least one exchange

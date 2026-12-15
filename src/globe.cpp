@@ -22,28 +22,69 @@ static const float FADE = 0.4f;    // dots and list fading in, and out again
 static const float PULSE = 2.4f;   // one slow flash of an open exchange
 static float turnSeconds(float degrees) { return (1.4f + degrees / 38.0f) * 1.6f; }
 
-// The stops, west to east. Exchange numbers are marketStatus's order (markets.h):
-// 0 JPX, 1 HKEX, 2 SSE, 3 XETRA, 4 LSE, 5 NYSE.
+// The stops, west to east. For the markets, `exchange` holds exchange numbers in
+// marketStatus's order (markets.h): 0 JPX, 1 HKEX, 2 SSE, 3 XETRA, 4 LSE, 5 NYSE. For world
+// time, places in GlobeLook::zones order.
+static const int MAX_STOPS = WORLD_TIME_MAX;
 struct Stop {
-  float lon;  // the longitude the globe faces
+  float lon;   // the longitude the globe faces
+  float tilt;  // and the latitude it looks down from
   uint8_t count;
   uint8_t exchange[3];
 };
 static const Stop STOPS[3] = {
-    {-74.0f, 1, {5}},
-    {4.0f, 2, {4, 3}},
-    {125.0f, 3, {0, 1, 2}},
+    {-74.0f, TILT_DEG, 1, {5}},
+    {4.0f, TILT_DEG, 2, {4, 3}},
+    {125.0f, TILT_DEG, 3, {0, 1, 2}},
 };
 static const float EXCHANGE_LON[MARKET_COUNT] = {139.77f, 114.16f, 121.47f, 8.68f, -0.09f, -74.01f};
 static const float EXCHANGE_LAT[MARKET_COUNT] = {35.68f, 22.28f, 31.23f, 50.11f, 51.51f, 40.71f};
 
+// World time: the places west to east (by where their dots go: the zone's city, or one of the
+// owner's), grouped into stops of up to two within ZONE_SPAN
+// degrees of each other. A stop faces the middle of its places and looks down from their
+// average latitude (kept to TILT_MIN-TILT_MAX, so the globe still shows the land around).
+static const float ZONE_SPAN = 45, TILT_MIN = -38, TILT_MAX = 48;
+static int zoneStops(const GlobeLook& look, Stop out[MAX_STOPS]) {
+  int order[WORLD_TIME_MAX], n = 0;
+  for (int k = 0; k < look.zoneCount && k < WORLD_TIME_MAX; k++) {
+    if (look.zones[k] < 0 || look.zones[k] >= WORLD_ZONE_COUNT) continue;
+    int at = n++;
+    while (at > 0 && look.lons[order[at - 1]] > look.lons[k]) {
+      order[at] = order[at - 1];
+      at--;
+    }
+    order[at] = k;
+  }
+  int stops = 0;
+  for (int i = 0; i < n; i++) {
+    float lon = look.lons[order[i]];
+    Stop* last = stops ? &out[stops - 1] : nullptr;
+    if (!last || last->count >= 2 || lon - look.lons[last->exchange[0]] > ZONE_SPAN) {
+      out[stops++] = {0, 0, 0, {0, 0, 0}};
+      last = &out[stops - 1];
+    }
+    last->exchange[last->count++] = order[i];
+  }
+  for (int i = 0; i < stops; i++) {
+    Stop& st = out[i];
+    int a = st.exchange[0], b = st.exchange[st.count - 1];
+    st.lon = (look.lons[a] + look.lons[b]) / 2;
+    st.tilt = constrain((look.lats[a] + look.lats[b]) / 2, TILT_MIN, TILT_MAX);
+  }
+  if (!stops) out[stops++] = {-74.0f, TILT_DEG, 0, {0, 0, 0}};  // (nothing chosen: just the globe)
+  return stops;
+}
+
 // The stops with at least one chosen exchange, keeping only those exchanges. No exchange
-// chosen counts as all of them.
-static int activeStops(uint8_t markets, Stop out[3]) {
+// chosen counts as all of them. (World time: zoneStops.)
+static int activeStops(const GlobeLook& look, Stop out[MAX_STOPS]) {
+  if (look.worldTime) return zoneStops(look, out);
+  uint8_t markets = look.markets;
   if (!(markets & 0x3F)) markets = 0x3F;
   int n = 0;
   for (const Stop& st : STOPS) {
-    Stop a = {st.lon, 0, {0, 0, 0}};
+    Stop a = {st.lon, st.tilt, 0, {0, 0, 0}};
     for (int k = 0; k < st.count; k++) {
       if (markets & (1 << st.exchange[k])) a.exchange[a.count++] = st.exchange[k];
     }
@@ -129,6 +170,7 @@ static Turn planTurn(float fullDegrees) {
 // Where the timeline is `t` seconds in.
 struct GlobeState {
   float lon = 0;     // the longitude facing us
+  float tilt = TILT_DEG;  // the latitude we look down from
   float zoom = 0;    // 0 = zoomed in, 1 = the whole globe
   int stop = -1;     // the stop we're at (in the active stops), -1 while turning
   float fade = 0;    // dots and list, 0-1
@@ -144,6 +186,7 @@ static GlobeState globeAt(float t, const Stop* st, int n) {
     float from = st[i].lon - DRIFT * HOLD / 2;  // where this stop's drift starts
     if (t < HOLD) {
       g.lon = from + DRIFT * t;
+      g.tilt = st[i].tilt;
       g.stop = i;
       g.since = t;
       float f = min(1.0f, min(t / FADE, (HOLD - t) / FADE));
@@ -158,12 +201,14 @@ static GlobeState globeAt(float t, const Stop* st, int n) {
       // Scaled by the whole turn's own sum, so it lands exactly on the next drift.
       float done = turnTurned(tr, u, tr.peak) / turnTurned(tr, 1, tr.peak);
       g.lon = from + DRIFT * HOLD + tr.degrees * done;
+      g.tilt = st[i].tilt + (st[(i + 1) % n].tilt - st[i].tilt) * smooth(constrain(done, 0.0f, 1.0f));
       g.zoom = turnZoom(tr, u);
       return g;
     }
     t -= tr.seconds;
   }
   g.lon = st[0].lon - DRIFT * HOLD / 2;
+  g.tilt = st[0].tilt;
   return g;
 }
 
@@ -242,13 +287,13 @@ void globeColumns(int from, int to, int shift) {
 }
 
 // centreZoom: where the centre sits, as for that zoom (normally the same as `zoom`).
-static void drawGlobeBody(float lonDeg, float zoom, float centreZoom, const float* sun, const GlobeLook& look) {
+static void drawGlobeBody(float lonDeg, float tiltDeg, float zoom, float centreZoom, const float* sun, const GlobeLook& look) {
   float land[3], sea[3];
   level(look.land, look.landLevel, land);
   level(look.sea, look.seaLevel, sea);
   float R = NEAR_R + (FAR_R - NEAR_R) * zoom;
   float cx = NEAR_X + (FAR_X - NEAR_X) * centreZoom, cy = NEAR_Y + (FAR_Y - NEAR_Y) * centreZoom;
-  float cT = cosf(TILT_DEG * DEG_TO_RAD), sT = sinf(TILT_DEG * DEG_TO_RAD);
+  float cT = cosf(tiltDeg * DEG_TO_RAD), sT = sinf(tiltDeg * DEG_TO_RAD);
   float cL = cosf(lonDeg * DEG_TO_RAD), sL = sinf(lonDeg * DEG_TO_RAD);
   float invR = 1 / R;
   static const float OFF[2] = {0.25f, 0.75f};  // 2 x 2 samples per pixel: smooth coastlines and edge
@@ -302,23 +347,21 @@ static uint16_t statusColor(bool known, bool open, bool closedRed) {
   return !known ? Colors::DimGray : open ? Colors::Green : closedRed ? Colors::Red : Colors::Blue;
 }
 
-// The stop's exchanges as dots on the globe, each a single pixel with a dark ring so it
-// shows on land and sea alike. Only drawn at a stop, so the globe is zoomed in.
-static void drawPins(const GlobeState& g, const Stop& s, const Market* m, bool known, bool closedRed) {
-  float cT = cosf(TILT_DEG * DEG_TO_RAD), sT = sinf(TILT_DEG * DEG_TO_RAD);
+// The stop's places as dots on the globe, each a single pixel with a dark ring so it shows on
+// land and sea alike. Only drawn at a stop, so the globe is zoomed in.
+struct Pin { float lat, lon; uint16_t color; };
+static void drawPins(const GlobeState& g, const Pin* pins, int count) {
+  float cT = cosf(g.tilt * DEG_TO_RAD), sT = sinf(g.tilt * DEG_TO_RAD);
   int xs[3], ys[3];
   uint16_t cs[3];
   int n = 0;
-  for (int k = 0; k < s.count; k++) {
-    int i = s.exchange[k];
-    float la = EXCHANGE_LAT[i] * DEG_TO_RAD, d = (EXCHANGE_LON[i] - g.lon) * DEG_TO_RAD;
+  for (int k = 0; k < count && k < 3; k++) {
+    float la = pins[k].lat * DEG_TO_RAD, d = (pins[k].lon - g.lon) * DEG_TO_RAD;
     float X = cosf(la) * sinf(d), Y = sinf(la), Z = cosf(la) * cosf(d);
     float ny = Y * cT - Z * sT, z = Y * sT + Z * cT;
     int x = (int)floorf(NEAR_X + X * NEAR_R), y = (int)floorf(NEAR_Y - ny * NEAR_R);
     if (z <= 0.05f || x < 0 || x >= GLOBE_COLS || y < 0 || y >= PANEL_H) continue;
-    uint16_t c = statusColor(known, m[i].open, closedRed);
-    if (known && m[i].open) c = scaleColor(c, pulse(g.since));
-    xs[n] = x; ys[n] = y; cs[n] = c; n++;
+    xs[n] = x; ys[n] = y; cs[n] = pins[k].color; n++;
   }
   static const int RING[4][2] = {{1, 0}, {-1, 0}, {0, 1}, {0, -1}};
   for (int k = 0; k < n; k++) {
@@ -349,20 +392,39 @@ static void drawList(const GlobeState& g, const Stop& s, const Market* m, bool k
   }
 }
 
+// World time's right half: each place on two lines, centred vertically: a dot (amber by day,
+// blue by night) and the label, then the time in the number font with AM / PM after it.
+static void drawZoneList(const GlobeState& g, const Stop& s, const GlobeLook& look, time_t now, bool known) {
+  const int pitch = 16;
+  int top = (PANEL_H - (s.count * pitch - 3)) / 2;
+  uint16_t ink = scaleColor(Colors::White, g.fade);
+  for (int k = 0; k < s.count; k++) {
+    int i = s.exchange[k], y = top + k * pitch;
+    ZoneTime zt = zoneLocal(look.zones[i], now);
+    uint16_t c = !known ? Colors::DimGray : zt.day ? Colors::Amber : Colors::Blue;
+    smallDot(36, y + 1, scaleColor(c, g.fade));
+    text(41, y, look.labels[i], ink, Font::Tiny);
+    if (!known) continue;
+    String clock = zoneClock(zt);
+    text(36, y + 7, clock, ink, Font::Mid);
+    text(36 + textWidth(clock, Font::Mid) + 1, y + 8, zoneAmPm(zt), ink, Font::Tiny);  // ("10:37 AM" just fits)
+  }
+}
+
 // The last turn, from the last stop back to the first.
 static float lastTurnSeconds(const Stop* st, int n) { return turnSeconds(turnDegrees(st, n, n - 1)); }
 
-float globeEntrySeconds(uint8_t markets) {
-  Stop st[3];
-  int n = activeStops(markets, st);
+float globeEntrySeconds(const GlobeLook& look) {
+  Stop st[MAX_STOPS];
+  int n = activeStops(look, st);
   return lastTurnSeconds(st, n) / 2;
 }
 
-float globeLeaveSeconds(float minSeconds, uint8_t markets) {
+float globeLeaveSeconds(float minSeconds, const GlobeLook& look) {
   // The first time to leave is right as the last stop ends (the turn back to the first stop
   // starts as the screen slides out); later ones are a whole cycle apart.
-  Stop st[3];
-  int n = activeStops(markets, st);
+  Stop st[MAX_STOPS];
+  int n = activeStops(look, st);
   float end = n * HOLD;
   for (int i = 0; i < n - 1; i++) end += turnSeconds(turnDegrees(st, n, i));
   float cycle = cycleSeconds(st, n);
@@ -379,28 +441,46 @@ static void drawState(const GlobeState& g, float centreZoom, const Stop* st, con
   bool known = now >= 1700000000;  // before the clock is set: no night side, gray dots
   float sun[3];
   if (known) sunVector(now, sun);
-  drawGlobeBody(g.lon, g.zoom, centreZoom, known ? sun : nullptr, look);
+  drawGlobeBody(g.lon, g.tilt, g.zoom, centreZoom, known ? sun : nullptr, look);
   if (g.stop >= 0 && g.fade > 0 && colShift == 0) {  // (not in the slide-in's lead layer)
-    Market m[MARKET_COUNT];
-    marketStatus(now, m);
-    drawPins(g, st[g.stop], m, known, look.closedRed);
-    drawList(g, st[g.stop], m, known, look.closedRed);
+    const Stop& s = st[g.stop];
+    Pin pins[3];
+    if (look.worldTime) {
+      for (int k = 0; k < s.count; k++) {
+        int p = s.exchange[k];
+        bool day = zoneLocal(look.zones[p], now).day;
+        pins[k] = {look.lats[p], look.lons[p], !known ? Colors::DimGray : day ? Colors::Amber : Colors::Blue};
+      }
+      drawPins(g, pins, s.count);
+      drawZoneList(g, s, look, now, known);
+    } else {
+      Market m[MARKET_COUNT];
+      marketStatus(now, m);
+      for (int k = 0; k < s.count; k++) {
+        int i = s.exchange[k];
+        uint16_t c = statusColor(known, m[i].open, look.closedRed);
+        if (known && m[i].open) c = scaleColor(c, pulse(g.since));
+        pins[k] = {EXCHANGE_LAT[i], EXCHANGE_LON[i], c};
+      }
+      drawPins(g, pins, s.count);
+      drawList(g, s, m, known, look.closedRed);
+    }
   }
   globeDrawMs = (micros() - t0) / 1000.0f;
 }
 
-void drawMarketsGlobe(float t, const GlobeLook& look) {
-  Stop st[3];
-  int n = activeStops(look.markets, st);
+void drawGlobe(float t, const GlobeLook& look) {
+  Stop st[MAX_STOPS];
+  int n = activeStops(look, st);
   GlobeState g = globeAt(t, st, n);
   drawState(g, g.zoom, st, look);
 }
 
-void drawMarketsGlobeLeaving(float t, float s, const GlobeLook& look) {
+void drawGlobeLeaving(float t, float s, const GlobeLook& look) {
   // The turn carries on (spinning, zooming out), but the centre stays where it was when the
   // slide began: zooming out also moves it right, which would run against the scroll.
-  Stop st[3];
-  int n = activeStops(look.markets, st);
+  Stop st[MAX_STOPS];
+  int n = activeStops(look, st);
   GlobeState g = globeAt(t + s, st, n);
   float centreZoom = globeAt(t, st, n).zoom;
   g.stop = -1;

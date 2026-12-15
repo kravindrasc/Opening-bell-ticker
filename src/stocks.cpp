@@ -3,6 +3,7 @@
 // Fallback: Finnhub (needs a free API key; US stocks/ETFs only, no indices).
 #include "data.h"
 #include "http_util.h"
+#include "settings.h"
 #include <time.h>
 
 static String urlEncode(const String& s) {
@@ -15,31 +16,53 @@ static String urlEncode(const String& s) {
 }
 
 // Spreads the session's prices over the sparkline's columns by time, so a session in
-// progress fills from the left. Yahoo's session window normally contains the prices; if
-// it doesn't (it has moved on to the next session), the window starts at the first price.
-static void fillSpark(JsonObjectConst result, long openAt, long closeAt, StockQuote& q) {
+// progress fills from the left. Prices outside the regular session (regStart..regEnd) are
+// marked as extended-hours (sparkExt / trendExt).
+// The day runs dayStart..dayEnd: the regular session, or with "Pre-market and after-hours" on,
+// 4:00 AM to 8:00 PM. Which part of it is charted goes like a phone's stock app: during
+// pre-market, pre-market alone; otherwise the regular session followed by after-hours (no
+// pre-market), which overnight is the last session's.
+// Yahoo's day normally contains the prices; if it doesn't (overnight it still has the last
+// session's), the day moves back (or on) by whole days to the prices' own day.
+// Returns the index of the latest charted price (-1 if none); *latestExt = it's extended-hours.
+static int fillSpark(JsonObjectConst result, long dayStart, long dayEnd, long regStart, long regEnd, bool preMarket,
+                     StockQuote& q, bool* latestExt) {
   for (auto& v : q.spark) v = NAN;
   for (auto& v : q.trend) v = NAN;
+  for (auto& v : q.sparkExt) v = 0;
+  for (auto& v : q.trendExt) v = 0;
   q.hasSpark = false;
+  *latestExt = false;
   JsonArrayConst ts = result["timestamp"];
   JsonArrayConst close = result["indicators"]["quote"][0]["close"];
-  if (ts.isNull() || close.isNull() || ts.size() == 0 || closeAt <= openAt) return;
+  if (ts.isNull() || close.isNull() || ts.size() == 0 || regEnd <= regStart) return -1;
 
   long first = ts[0] | 0L;
-  long t0 = openAt, len = closeAt - openAt;
-  if (first < openAt || first >= closeAt) t0 = first;
+  if (first < dayStart || first >= dayEnd) {
+    long long d = first - (long long)dayStart;
+    long shift = (long)((d >= 0 ? d / 86400 : -((-d + 86399) / 86400)) * 86400);
+    dayStart += shift; dayEnd += shift; regStart += shift; regEnd += shift;
+    preMarket = false;  // (not today's prices: there's no pre-market to show yet)
+  }
+  long t0 = preMarket ? dayStart : regStart, t1 = preMarket ? regStart : dayEnd;
+  if (first >= t1 || (ts[ts.size() - 1] | 0L) < t0) t0 = first, t1 = first + (regEnd - regStart);  // still not: start at the first price
+  long len = t1 - t0;
+  int latest = -1;
   for (size_t i = 0; i < ts.size() && i < close.size(); i++) {
     if (!close[i].is<float>()) continue;  // Yahoo leaves gaps as null
     long t = ts[i] | 0L;
+    if (t < t0 || t > t1) continue;       // not this part of the day
     float v = close[i].as<float>();
-    // The last price in a column wins. The closing price is stamped at the close itself.
-    int col = (int)((int64_t)(t - t0) * StockQuote::SPARK_COLS / len);
-    if (t == t0 + len) col = StockQuote::SPARK_COLS - 1;
-    if (col >= 0 && col < StockQuote::SPARK_COLS) { q.spark[col] = v; q.hasSpark = true; }
-    int tc = (int)((int64_t)(t - t0) * StockQuote::TREND_COLS / len);
-    if (t == t0 + len) tc = StockQuote::TREND_COLS - 1;
-    if (tc >= 0 && tc < StockQuote::TREND_COLS) q.trend[tc] = v;
+    bool ext = t < regStart || t > regEnd;  // (the regular session's close is stamped at regEnd)
+    // The last price in a column wins. A price stamped at the very end goes in the last column.
+    int col = min((int)((int64_t)(t - t0) * StockQuote::SPARK_COLS / len), StockQuote::SPARK_COLS - 1);
+    q.spark[col] = v; q.sparkExt[col] = ext; q.hasSpark = true;
+    int tc = min((int)((int64_t)(t - t0) * StockQuote::TREND_COLS / len), StockQuote::TREND_COLS - 1);
+    q.trend[tc] = v; q.trendExt[tc] = ext;
+    latest = i;
+    *latestExt = ext;
   }
+  return latest;
 }
 
 // A company's name as people say it: "NVIDIA Corporation" -> "NVIDIA", "Apple Inc." ->
@@ -68,12 +91,16 @@ static bool fetchYahoo(const String& symbol, StockQuote& q) {
   meta["longName"] = true;
   meta["currentTradingPeriod"]["regular"]["start"] = true;
   meta["currentTradingPeriod"]["regular"]["end"] = true;
+  meta["currentTradingPeriod"]["pre"]["start"] = true;
+  meta["currentTradingPeriod"]["post"]["end"] = true;
   // 5-minute prices for the sparkline (the same request, just a finer interval).
   filter["chart"]["result"][0]["timestamp"] = true;
   filter["chart"]["result"][0]["indicators"]["quote"][0]["close"] = true;
 
   JsonDocument doc;
   String url = "https://query1.finance.yahoo.com/v8/finance/chart/" + urlEncode(symbol) + "?range=1d&interval=5m";
+  bool extended = settings.extendedHours;
+  if (extended) url += "&includePrePost=true";  // pre-market and after-hours prices too
   if (!httpGetJson(url, doc, filter)) return false;
 
   JsonObject m = doc["chart"]["result"][0]["meta"];
@@ -82,17 +109,29 @@ static bool fetchYahoo(const String& symbol, StockQuote& q) {
   float prev = m["chartPreviousClose"] | price;
   long openAt = m["currentTradingPeriod"]["regular"]["start"] | 0L;
   long closeAt = m["currentTradingPeriod"]["regular"]["end"] | 0L;
+  long preAt = m["currentTradingPeriod"]["pre"]["start"] | 0L;
+  long postEnd = m["currentTradingPeriod"]["post"]["end"] | 0L;
+  if (!extended || preAt <= 0 || preAt > openAt || postEnd < closeAt) preAt = openAt, postEnd = closeAt;
   time_t now = time(nullptr);
 
+  q.marketOpen = now >= openAt && now < closeAt;
+  bool preMarket = extended && now >= preAt && now < openAt;
+  JsonObjectConst result = doc["chart"]["result"][0];
+  bool latestExt;
+  int latest = fillSpark(result, preAt, postEnd, openAt, closeAt, preMarket, q, &latestExt);
+  // Outside the regular session the latest price is pre-market's or after-hours' if there is
+  // one (an index has none: it doesn't trade then), and only a symbol trading now counts as
+  // live (extendedOpen): an index stays closed.
+  if (extended && latest >= 0 && !q.marketOpen && latestExt)
+    price = result["indicators"]["quote"][0]["close"][latest].as<float>();
+  q.extendedOpen = extended && !q.marketOpen && now >= preAt && now < postEnd && latestExt;
   q.price = price;
   q.change = price - prev;
   q.changePct = prev ? (q.change / prev) * 100 : 0;
-  q.marketOpen = now >= openAt && now < closeAt;
   q.ok = true;
   String name = m["longName"] | "";
   if (name.isEmpty()) name = m["shortName"] | "";
   q.name = companyName(name);
-  fillSpark(doc["chart"]["result"][0], openAt, closeAt, q);
   return true;
 }
 

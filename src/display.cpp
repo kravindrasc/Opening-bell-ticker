@@ -1,6 +1,7 @@
 #include "display.h"
 #include <ESP32-HUB75-MatrixPanel-I2S-DMA.h>
 #include <Fonts/TomThumb.h>
+#include "font_mid.h"
 #include <map>
 #include <vector>
 
@@ -16,7 +17,7 @@ uint16_t White, Gray, DimGray, Green, Red, Yellow, Amber, Cyan, Blue;
 }
 
 // ---------- rolling numbers: what was drawn where ----------
-enum RunFont : uint8_t { RF_Normal, RF_Tiny, RF_Bold, RF_Big };
+enum RunFont : uint8_t { RF_Normal, RF_Tiny, RF_Bold, RF_Big, RF_Mid };
 struct NumberRun {
   int16_t x, y;
   uint8_t font;
@@ -250,27 +251,30 @@ static uint16_t tinted(uint16_t c) {
   return rgb(((tint >> 16) & 0xFF) * f, ((tint >> 8) & 0xFF) * f, (tint & 0xFF) * f);
 }
 
-static void setFont(Font f) { canvas->setFont(f == Font::Tiny ? &TomThumb : nullptr); }
+static void setFont(Font f) { canvas->setFont(f == Font::Tiny ? &TomThumb : f == Font::Mid ? &MidFont : nullptr); }
 
 // TomThumb isn't fixed-width: most characters advance 4px, but '1' takes 3 and '.', ':',
 // 'i' and space take 2. Widths come from the font itself so tiny text centers properly.
-static const GFXglyph& tinyGlyph(char ch) {
+// The same goes for the 4x6 number font (Mid): '1', '+' and '-' take 4, '.' and ',' 2.
+static const GFXglyph& tinyGlyph(char ch, bool mid = false) {
+  const GFXfont& f = mid ? MidFont : TomThumb;
   uint8_t c = (uint8_t)ch;
-  if (c < TomThumb.first || c > TomThumb.last) c = '?';
-  return TomThumb.glyph[c - TomThumb.first];
+  if (c < f.first || c > f.last) c = mid ? ' ' : '?';
+  return f.glyph[c - f.first];
 }
-static int tinyAdvance(char ch) { return tinyGlyph(ch).xAdvance; }
-static int tinyInk(char ch) {  // the columns its pixels reach, from where it's drawn
-  const GFXglyph& g = tinyGlyph(ch);
+static int tinyAdvance(char ch, bool mid = false) { return tinyGlyph(ch, mid).xAdvance; }
+static int tinyInk(char ch, bool mid = false) {  // the columns its pixels reach, from where it's drawn
+  const GFXglyph& g = tinyGlyph(ch, mid);
   return max(1, g.xOffset + g.width);
 }
 
 int textWidth(const String& s, Font f) {
   if (f == Font::Bold) return s.length() * 7 - (s.length() ? 1 : 0);
   if (f == Font::Normal) return s.length() * 6 - (s.length() ? 1 : 0);
+  bool mid = f == Font::Mid;
   int w = 0;
-  for (size_t i = 0; i < s.length(); i++) w += tinyAdvance(s[i]);
-  return s.length() ? w - (tinyAdvance(s[s.length() - 1]) - tinyInk(s[s.length() - 1])) : 0;
+  for (size_t i = 0; i < s.length(); i++) w += tinyAdvance(s[i], mid);
+  return s.length() ? w - (tinyAdvance(s[s.length() - 1], mid) - tinyInk(s[s.length() - 1], mid)) : 0;
 }
 
 // Draws into the current target, as is: no tint, nothing remembered.
@@ -287,13 +291,13 @@ static void rawText(int x, int y, const String& s, uint16_t color, Font f) {
   }
   setFont(f);
   canvas->setTextColor(color);
-  // The built-in font positions from the top-left; TomThumb from the baseline.
-  canvas->setCursor(x, f == Font::Tiny ? y + 5 : y);
+  // The built-in font positions from the top-left; TomThumb and Mid from the baseline.
+  canvas->setCursor(x, f == Font::Tiny ? y + 5 : f == Font::Mid ? y + 6 : y);
   canvas->print(s);
 }
 
 void text(int x, int y, const String& s, uint16_t color, Font f) {
-  recordRun(x, y, s, f == Font::Bold ? RF_Bold : f == Font::Tiny ? RF_Tiny : RF_Normal);
+  recordRun(x, y, s, f == Font::Bold ? RF_Bold : f == Font::Tiny ? RF_Tiny : f == Font::Mid ? RF_Mid : RF_Normal);
   rawText(x, y, s, tinted(color), f);
 }
 
@@ -386,6 +390,7 @@ void moon(int x, int y, uint16_t c) {
 static int runAdvance(uint8_t font, char ch) {
   switch (font) {
     case RF_Tiny: return tinyAdvance(ch);
+    case RF_Mid: return tinyAdvance(ch, true);
     case RF_Bold: return 7;
     case RF_Big: return ch == ':' ? 4 : 12;
     default: return 6;
@@ -394,12 +399,13 @@ static int runAdvance(uint8_t font, char ch) {
 static int runCellWidth(uint8_t font, char ch) {
   switch (font) {
     case RF_Tiny: return tinyInk(ch);
+    case RF_Mid: return tinyInk(ch, true);
     case RF_Bold: return 6;
     case RF_Big: return ch == ':' ? 2 : 10;
     default: return 5;
   }
 }
-static int runHeight(uint8_t font) { return font == RF_Big ? 16 : font == RF_Tiny ? 6 : 8; }
+static int runHeight(uint8_t font) { return font == RF_Big ? 16 : font == RF_Tiny ? 6 : font == RF_Mid ? 7 : 8; }
 static int runWidth(const NumberRun& r) {
   int w = 0;
   for (size_t i = 0; i < r.s.length(); i++) w += runAdvance(r.font, r.s[i]);

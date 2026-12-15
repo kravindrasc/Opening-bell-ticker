@@ -18,14 +18,26 @@ struct TeamItem {
   String name;    // e.g. "New England Patriots" (for the web page only)
 };
 
+// A place on the World time screen.
+struct WorldTimeItem {
+  String zone;   // a WORLD_ZONES id (worldtime.h), e.g. "TYO": the time comes from its rule
+  String label;  // what to show on the panel (blank = the id)
+  // A city of the owner's choosing in that zone (found by the settings page's search), whose
+  // position puts the dot on the globe. Blank / NAN = the zone's own city.
+  String city;
+  float lat = NAN, lon = NAN;
+};
+
 // The kinds of screen, in the order the owner chose on the settings page.
-static const char* const SCREEN_KINDS[6] = {"clock", "weather", "stocks", "movers", "markets", "games"};  // default order
+static const char* const SCREEN_KINDS[7] = {"clock", "weather", "stocks", "movers", "markets", "worldtime", "games"};  // default order
 
 struct Settings {
-  std::vector<String> screenOrder = {"clock", "weather", "stocks", "movers", "markets", "games"};
+  std::vector<String> screenOrder = {"clock", "weather", "stocks", "movers", "markets", "worldtime", "games"};
   bool stocksEnabled = true;
   bool sparkline = true;         // stock screens: a chart of the session in the top-right corner
   bool changeSwap = false;       // stock screens: the change slides from the percentage to the dollar amount
+  bool extendedHours = false;    // stocks: include pre-market (from 4:00) and after-hours (to 8:00 PM,
+                                 // New York) prices: the latest price, and blue on the sparkline
   uint8_t stockLayout = 0;       // stocks, with the sparkline on: 0 = small sparkline (name, price, change
                                  // stacked, the sparkline in the corner), 1 = full-width sparkline (price and
                                  // change on one row, a full-width self-drawing sparkline along the bottom)
@@ -49,6 +61,9 @@ struct Settings {
   uint32_t globeSea = 0x1E5AFF;  // ...sea color and brightness (0 = LEDs off)
   uint8_t globeSeaLevel = 0;
   uint8_t globeClosed = 0;       // ...closed exchanges: 0 = blue, 1 = red
+  bool worldTimeEnabled = false; // world time screen: the time in up to WORLD_TIME_MAX places
+  uint8_t worldTimeStyle = 1;    // 0 = list, 1 = turning globe (the same globe as World markets, and its look)
+  std::vector<WorldTimeItem> worldZones = {{"NYC", ""}, {"LON", ""}, {"TYO", ""}};
   uint8_t globeMarkets = 0x3F;   // ...which exchanges it visits, one bit each in marketStatus order
   // Biggest movers: the US session's largest moves among big companies, as a moving tape.
   bool moversEnabled = true;

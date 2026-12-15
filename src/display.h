@@ -16,7 +16,8 @@ typedef GFXcanvas16 Canvas;
 enum class Font : uint8_t {
   Normal,  // 6x8 cell, ~10 characters per line
   Tiny,    // 4x6 cell (TomThumb), ~16 characters per line
-  Bold     // Normal drawn twice, 1px apart: 2px-thick vertical strokes, 7px per character
+  Bold,    // Normal drawn twice, 1px apart: 2px-thick vertical strokes, 7px per character
+  Mid      // 4x6 numbers only (font_mid.h: digits, $ % + - , . : and space), between Tiny and Normal
 };
 
 bool displayBegin();
