@@ -6,6 +6,7 @@
 //   POST /api/brightness   brightness: preview {"value": 0-255}, or save with "save": true
 //   GET  /api/teams?league=nfl   ESPN team list, relayed (ESPN blocks direct browser access)
 //   GET  /api/frame        what's on the panel right now, as a 64x32 BMP
+//   POST /api/preview      frames of one screen as it would look (the settings page's previews)
 //   POST /api/restart      reboot
 //   POST /api/wifi-reset   forget WiFi and reboot into setup mode
 //   POST /api/update-check  check GitHub for a newer release now (installs it if found)
@@ -18,6 +19,7 @@
 #include "screens.h"
 #include "web.h"
 #include "globe.h"
+#include "preview.h"
 #include "settings.h"
 #include "data.h"
 #include "display.h"
@@ -217,6 +219,38 @@ static void handleBrightness() {
   server.send(200, "application/json", "{}");
 }
 
+// Frames of one screen for the settings page's previews (preview.h). Body:
+//   {"key": "AAPL", "game": false, "t": 0, "dt": 0.05, "n": 20, "leaving": -1,
+//    "look": {...settings, as in /api/config...}}
+// Answer: binary, see previewRender.
+static void handlePreview() {
+  JsonDocument in;
+  if (deserializeJson(in, server.arg("plain")) || !in["key"].is<const char*>()) {
+    server.send(400, "text/plain", "bad request");
+    return;
+  }
+  PreviewRequest req;
+  req.key = in["key"].as<const char*>();
+  req.game = in["game"] | false;
+  req.t = in["t"] | 0.0f;
+  req.dt = in["dt"] | 0.05f;
+  req.n = in["n"] | 1;
+  req.leaving = in["leaving"] | -1.0f;
+  lockData();
+  req.look = settings;
+  unlockData();
+  if (in["look"].is<JsonObjectConst>()) settingsFromJson(req.look, in["look"].as<JsonVariantConst>());
+  size_t bytes = 0;
+  int count = 0, lap = 0;
+  const uint8_t* buf = previewRender(req, bytes, count, lap, 4000);
+  if (!buf) {
+    server.send(503, "text/plain", "busy");
+    return;
+  }
+  server.sendHeader("Cache-Control", "no-store");
+  server.send_P(200, "application/octet-stream", (const char*)buf, bytes);
+}
+
 // The frame currently on the panel, as a 64x32 BMP image.
 static void handleFrame() {
   const uint16_t* px = frameBuffer();
@@ -321,6 +355,7 @@ void webBegin() {
   server.on("/api/status", HTTP_GET, handleStatus);
   server.on("/api/brightness", HTTP_POST, handleBrightness);
   server.on("/api/frame", HTTP_GET, handleFrame);
+  server.on("/api/preview", HTTP_POST, handlePreview);
   server.on("/api/crash", HTTP_GET, handleCrash);
   server.on("/api/teams", HTTP_GET, handleTeams);
   server.on("/api/update-check", HTTP_POST, [] {

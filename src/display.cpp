@@ -220,6 +220,19 @@ uint16_t teamColor(const String& hex, const String& altHex) {
   return rgb(r, g, b);
 }
 
+// ---------- text color setting ----------
+static uint32_t tint = 0xFFFFFF;
+void setTextTint(uint32_t rgb888) { tint = rgb888 & 0xFFFFFF; }
+uint32_t textTint() { return tint; }
+// White and gray (R = G = B, as close as RGB565 gets) become the tint at that gray's level.
+static uint16_t tinted(uint16_t c) {
+  if (tint == 0xFFFFFF || !c) return c;
+  int r = (c >> 11) & 0x1F, g = (c >> 5) & 0x3F, b = c & 0x1F;
+  if (r != b || abs(g - 2 * r) > 1) return c;
+  float f = g / 63.0f;
+  return rgb(((tint >> 16) & 0xFF) * f, ((tint >> 8) & 0xFF) * f, (tint & 0xFF) * f);
+}
+
 static void setFont(Font f) { canvas->setFont(f == Font::Tiny ? &TomThumb : nullptr); }
 
 // TomThumb isn't fixed-width: most characters advance 4px, but '1' takes 3 and '.', ':',
@@ -244,6 +257,7 @@ int textWidth(const String& s, Font f) {
 }
 
 void text(int x, int y, const String& s, uint16_t color, Font f) {
+  color = tinted(color);
   recordRun(x, y, s, f == Font::Bold ? RF_Bold : f == Font::Tiny ? RF_Tiny : RF_Normal);
   if (f == Font::Bold) {
     canvas->setFont(nullptr);
@@ -294,7 +308,7 @@ static int bigTextColors(int x, int y, const String& s, uint16_t c, const uint16
   canvas->setFont(nullptr);
   for (size_t i = 0; i < s.length(); i++) {
     char ch = s[i];
-    uint16_t col = perChar ? perChar[i] : c;
+    uint16_t col = tinted(perChar ? perChar[i] : c);
     if (ch == ':') {
       canvas->fillRect(x, y + 4, 2, 2, col);
       canvas->fillRect(x, y + 10, 2, 2, col);

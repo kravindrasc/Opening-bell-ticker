@@ -380,8 +380,10 @@ bool clockColorPreviewing() {
 
 // The clock's own color (white unless "Custom color" is on; or the one being picked), and the dimmer shade for the
 // date and AM/PM: 59% of it, so the default white gives the usual gray (150, 150, 150).
+// Without a clock color of its own, it follows the text color setting (clockTint).
+static uint32_t clockTint = 0xFFFFFF;
 static uint16_t clockInk(float shade = 1) {
-  uint32_t c = clockColorPreviewing() ? (uint32_t)clockColorPreview : settings.clockColorOn ? settings.clockColor : 0xFFFFFF;
+  uint32_t c = clockColorPreviewing() ? (uint32_t)clockColorPreview : settings.clockColorOn ? settings.clockColor : clockTint;
   return rgb(((c >> 16) & 0xFF) * shade, ((c >> 8) & 0xFF) * shade, (c & 0xFF) * shade);
 }
 
@@ -420,6 +422,10 @@ void drawClock(float animT) {
   struct tm t;
   localtime_r(&now, &t);
   Holiday h = clockHoliday();
+  // The clock has its own color setting (clockInk), and holidays keep their own colors, so
+  // the text color setting doesn't tint it again.
+  clockTint = textTint();
+  setTextTint(0xFFFFFF);
   bool anim = h != Holiday::None && animT >= 0 && animT < HOLIDAY_ANIM_MS / 1000.0f;
   float at = anim ? animT : 0;
   holidayBack(h, anim, at);
@@ -470,6 +476,7 @@ void drawClock(float animT) {
   }
   holidayFront(h, anim, at);
   rollDirection(0);
+  setTextTint(clockTint);
 }
 
 // ---------- markets ----------

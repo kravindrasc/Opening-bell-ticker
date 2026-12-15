@@ -29,9 +29,13 @@ struct Settings {
   bool clockEnabled = true;      // clock screen, once per rotation
   bool clockColorOn = false;       // "Custom color": off = the usual white clock
   uint32_t clockColor = 0xFFFFFF;  // the clock's time (0xRRGGBB); the date and AM/PM are a dimmer shade
+  // Text color for every screen: white and gray text is drawn in this color instead (gray as a
+  // dimmer shade of it). Colored text (green / red changes, team colors) keeps its color.
+  bool textColorOn = false;
+  uint32_t textColor = 0xFFFFFF;
   bool marketsEnabled = true;    // world markets open/closed screen, once per rotation
   bool marketsWhenUsClosed = true;  // ...but only while the NYSE is closed (overnight / weekends)
-  uint8_t marketsStyle = 0;      // 0 = list of the six exchanges, 1 = turning globe (see globe.h)
+  uint8_t marketsStyle = 1;      // 0 = list of the six exchanges, 1 = turning globe (see globe.h, the default)
   bool globeOutline = false;     // globe style: a dim ring around the globe's edge
   uint32_t globeLand = 0xFFFFFF; // globe style: land color (0xRRGGBB) and brightness (0-100%)
   uint8_t globeLandLevel = 55;

@@ -21,6 +21,7 @@
 #include "movers.h"
 #include "ota.h"
 #include "globe.h"
+#include "preview.h"
 
 static const char* SETUP_AP = "Ticker-Setup";
 static const char* MOVERS_KEY = "#movers";    // the biggest movers tape
@@ -160,6 +161,18 @@ static void startCelebration(const ScoreEvent& e, uint32_t now) {
 
 static uint8_t targetBrightness();
 
+// Stocks with "show the dollar change too": how far the change row has slid (0-1) `ms` into
+// the stock's turn on screen. Its timeline:
+//   15% buffer | percentage | slide | dollar change | 15% buffer
+// The slide moves at the scroll speed and sits in the middle, with the percentage and the
+// dollar change sharing the rest equally, so it never moves while screens change.
+static float swapAt(float ms, uint32_t holdMs, int speed, int swapDist) {
+  float span = holdMs * 0.70f;                                    // between the two buffers
+  float slideMs = min(swapDist * 1000.0f / speed, span * 0.5f);
+  float start = holdMs * 0.5f - slideMs / 2;                      // centred in the hold
+  return constrain((ms - start) / slideMs, 0.0f, 1.0f);
+}
+
 // ---------- rotation ----------
 
 // The world markets screen, unless it's set to show only while US markets are closed
@@ -231,6 +244,9 @@ static Card cardAfter(const Card& after) {
 
 // Draws a card from the latest data into a slide canvas.
 static void renderCard(const Card& c, Canvas* slide) {
+  lockData();
+  setTextTint(settings.textColorOn ? settings.textColor : 0xFFFFFF);
+  unlockData();
   setTarget(slide);
   bool drawn = false;
   BorderLook border;
@@ -284,6 +300,124 @@ static void renderCard(const Card& c, Canvas* slide) {
     drawBorder(slide, border.phase, border.ours ? rgb(0, 255, 0) : rgb(255, 0, 0));
   }
   setTarget(nullptr);
+}
+
+// ---------- screen previews for the settings page (preview.h) ----------
+// The web task fills in `job` and sets previewState to Requested; the display task draws the
+// frames and sets it to Done. Each side only touches the job while the state says it's theirs.
+enum : int { PreviewIdle, PreviewRequested, PreviewDone };
+static volatile int previewState = PreviewIdle;
+static PreviewRequest job;
+static uint8_t* previewBuf = nullptr;  // PSRAM: frames as they're drawn (see preview.h)
+static size_t previewBytes = 0;
+static int previewCount = 0, previewDrawn = 0, previewLap = 0;
+static const size_t PREVIEW_FRAME_BYTES = 2 + PANEL_W * PANEL_H * 2;
+
+// What a preview may change: how screens look, not what they show or where data comes from.
+static void copyLook(Settings& to, const Settings& from) {
+  to.textColorOn = from.textColorOn; to.textColor = from.textColor;
+  to.clockColorOn = from.clockColorOn; to.clockColor = from.clockColor;
+  to.sparkline = from.sparkline; to.changeSwap = from.changeSwap;
+  to.marketsStyle = from.marketsStyle; to.globeOutline = from.globeOutline;
+  to.globeLand = from.globeLand; to.globeLandLevel = from.globeLandLevel;
+  to.globeSea = from.globeSea; to.globeSeaLevel = from.globeSeaLevel;
+  to.globeClosed = from.globeClosed; to.globeMarkets = from.globeMarkets;
+  to.moversStyle = from.moversStyle; to.moversCount = from.moversCount;
+  to.boldText = from.boldText; to.rotateSeconds = from.rotateSeconds; to.scrollSpeed = from.scrollSpeed;
+}
+
+// One frame of the job, `i` frames in, drawn with the job's look. The rotation's own state
+// (how far the globe has turned, the tape has moved...) is put back afterwards.
+static void previewFrame(int i, Canvas* into) {
+  float t = job.t + i * job.dt;
+  float keepClock = clockAnimT, keepMovers = moversOffset, keepGlobe = globeT, keepLeaving = globeLeaving;
+  float keepSwap = changeSwap;
+  String keepSwapKey = changeSwapKey;
+  int keepLap = moversLap;
+  bool keepCel = cel.on;
+
+  lockData();  // (held across the drawing, so nothing sees the preview's settings meanwhile)
+  Settings saved;
+  copyLook(saved, settings);
+  copyLook(settings, job.look);
+  int speed = max(10, (int)settings.scrollSpeed);
+  clockAnimT = t < HOLIDAY_ANIM_MS / 1000.0f ? max(0.0f, t) : -1;
+  moversOffset = max(0.0f, t) * speed;
+  globeT = t;
+  globeLeaving = job.leaving >= 0 ? job.leaving + i * job.dt : -1;
+  changeSwap = 0;
+  changeSwapKey = "";
+  if (!job.game && settings.changeSwap) {
+    for (auto& q : dataStore.stocks) {
+      if (q.symbol != job.key) continue;
+      int dist = stockSwapDistance(q);
+      if (dist > 0) {
+        changeSwap = swapAt(t * 1000, settings.rotateSeconds * 1000UL, speed, dist);
+        changeSwapKey = job.key;
+      }
+    }
+  }
+  cel.on = false;
+  renderCard(Card{job.game, job.key}, into);
+  if (job.key == MOVERS_KEY) previewLap = moversLap;
+  copyLook(settings, saved);
+  unlockData();
+
+  clockAnimT = keepClock; moversOffset = keepMovers; globeT = keepGlobe; globeLeaving = keepLeaving;
+  changeSwap = keepSwap; changeSwapKey = keepSwapKey; moversLap = keepLap; cel.on = keepCel;
+}
+
+void previewService() {
+  if (previewState != PreviewRequested) return;
+  if (phase == Phase::Scroll) return;  // not while the panel slides: every frame counts there
+  static Canvas* canvas = createCanvas();
+  if (previewDrawn == 0) { previewCount = 0; previewLap = 0; }
+  // A few frames per pass, about 10 ms' worth (a globe is one), so the panel keeps its pace.
+  uint32_t start = millis();
+  do {
+    previewFrame(previewDrawn, canvas);
+    const uint16_t* px = canvas->getBuffer();
+    uint8_t* last = previewBuf + 8 + (previewCount - 1) * PREVIEW_FRAME_BYTES;
+    if (previewCount > 0 && memcmp(last + 2, px, PANEL_W * PANEL_H * 2) == 0) {
+      uint16_t rep;
+      memcpy(&rep, last, 2);
+      rep++;
+      memcpy(last, &rep, 2);
+    } else {
+      uint8_t* f = previewBuf + 8 + previewCount * PREVIEW_FRAME_BYTES;
+      uint16_t rep = 1;
+      memcpy(f, &rep, 2);
+      memcpy(f + 2, px, PANEL_W * PANEL_H * 2);
+      previewCount++;
+    }
+    previewDrawn++;
+  } while (previewDrawn < job.n && millis() - start < 10);
+  if (previewDrawn < job.n) return;
+  // Header: frame count, tape lap, 4 spare bytes.
+  uint16_t h[4] = {(uint16_t)previewCount, (uint16_t)previewLap, 0, 0};
+  memcpy(previewBuf, h, 8);
+  previewBytes = 8 + previewCount * PREVIEW_FRAME_BYTES;
+  previewState = PreviewDone;
+}
+
+const uint8_t* previewRender(const PreviewRequest& req, size_t& bytes, int& count, int& lap, uint32_t timeoutMs) {
+  if (previewState == PreviewDone) previewState = PreviewIdle;  // a late answer nobody waited for
+  if (previewState != PreviewIdle) return nullptr;               // still drawing that one
+  if (!previewBuf) previewBuf = (uint8_t*)ps_malloc(8 + PREVIEW_MAX_FRAMES * PREVIEW_FRAME_BYTES);
+  if (!previewBuf) return nullptr;
+  job = req;
+  job.n = constrain(job.n, 1, PREVIEW_MAX_FRAMES);
+  job.dt = constrain(job.dt, 0.0f, 10.0f);
+  previewDrawn = 0;
+  previewState = PreviewRequested;
+  for (uint32_t t0 = millis(); previewState != PreviewDone; vTaskDelay(pdMS_TO_TICKS(3))) {
+    if (millis() - t0 > timeoutMs) return nullptr;
+  }
+  bytes = previewBytes;
+  count = previewCount;
+  lap = previewLap;
+  previewState = PreviewIdle;
+  return previewBuf;
 }
 
 static void showMessage(const String& l1, const String& l2 = "", const String& l3 = "", uint16_t color = 0xFFFF) {
@@ -473,6 +607,7 @@ void setup() {
 }
 
 void loop() {
+  previewService();  // a screen preview for the settings page, if one is waiting
   uint32_t now = millis();
 
   // Brightness and night mode (checked a few times a second).
@@ -697,10 +832,7 @@ void loop() {
       }
 
       // Stocks with the dollar change on: the change row swaps from the percentage to the
-      // dollar change once per turn, on this timeline of the stock's time on screen:
-      //   15% buffer | percentage | slide | dollar change | 15% buffer
-      // The slide moves at the scroll speed and sits in the middle, with the percentage and
-      // the dollar change sharing the rest equally, so it never moves while screens change.
+      // dollar change once per turn (see swapAt).
       bool isStock = !current.isGame && !current.key.isEmpty() && !current.key.startsWith("#");
       int swapDist = 0;
       if (isStock && swapOn && !blanked) {
@@ -709,10 +841,7 @@ void loop() {
         unlockData();
       }
       if (swapDist > 0) {
-        float span = holdMs * 0.70f;                                    // between the two buffers
-        float slideMs = min(swapDist * 1000.0f / speed, span * 0.5f);
-        float start = holdMs * 0.5f - slideMs / 2;                      // centred in the hold
-        float s = constrain(((now - phaseStart) - start) / slideMs, 0.0f, 1.0f);
+        float s = swapAt(now - phaseStart, holdMs, speed, swapDist);
         int px = (int)lroundf(s * swapDist);
         bool sameStock = changeSwapKey == current.key;
         changeSwapKey = current.key;

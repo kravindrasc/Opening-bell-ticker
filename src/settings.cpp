@@ -94,6 +94,9 @@ void settingsToJson(const Settings& s, JsonDocument& doc) {
   snprintf(hex, sizeof(hex), "#%06X", (unsigned)(s.clockColor & 0xFFFFFF));
   doc["clockColor"] = hex;
   doc["clockColorOn"] = s.clockColorOn;
+  snprintf(hex, sizeof(hex), "#%06X", (unsigned)(s.textColor & 0xFFFFFF));
+  doc["textColor"] = hex;
+  doc["textColorOn"] = s.textColorOn;
   doc["bootMessage"] = s.bootMessage;
   doc["finnhubKey"] = s.finnhubKey;
   doc["autoUpdate"] = s.autoUpdate;
@@ -199,6 +202,8 @@ bool settingsFromJson(Settings& s, JsonVariantConst in) {
     unsigned long v = strtoul(c, &end, 16);
     if (end - c == 6 && *end == 0) s.clockColor = v;
   }
+  if (in["textColorOn"].is<bool>()) s.textColorOn = in["textColorOn"];
+  parseHexColor(in["textColor"], s.textColor);
   if (in["bootMessage"].is<const char*>()) {
     // Printable ASCII only (what the panel's fonts have), trimmed, up to 15 characters
     // (the most that fit across in the small font). Blank goes back to the default.

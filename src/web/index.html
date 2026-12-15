@@ -154,6 +154,11 @@ h3 { font-size: 14px; margin: 0 0 6px; }
 .screen.settling { transition: transform .15s ease-out; }
 .screen.off .screen-title h2 { color: var(--muted); }
 body.drag-active { user-select: none; -webkit-user-select: none; }
+/* screen previews: the panel's 64x32 LEDs, drawn by the ticker itself (POST /api/preview) */
+.preview { background: #000; border-radius: 12px; padding: 10px; margin: 0 0 12px; position: relative; }
+.preview canvas { display: block; width: 100%; max-width: 384px; aspect-ratio: 2 / 1; margin: 0 auto; image-rendering: pixelated; }
+.preview .pv-note { position: absolute; inset: 0; display: grid; place-items: center; color: #8a8a84; font-size: 13px; text-align: center; padding: 0 20px; }
+.preview .pv-note:empty { display: none; }
 </style>
 </head>
 <body>
@@ -167,7 +172,7 @@ body.drag-active { user-select: none; -webkit-user-select: none; }
   </header>
 
   <h2 class="group">Screens</h2>
-  <p class="hint group-hint">Drag <span class="grip-inline" aria-hidden="true"></span> to change the order they appear on the ticker. Tap a screen to open its settings.</p>
+  <p class="hint group-hint">Drag <span class="grip-inline" aria-hidden="true"></span> to change the order they appear on the ticker. Tap a screen to open its settings and a moving preview of it, drawn by the ticker with your changes (saved or not).</p>
 
   <div id="screens">
     <section class="screen" data-key="clock">
@@ -292,8 +297,8 @@ body.drag-active { user-select: none; -webkit-user-select: none; }
         <div id="marketsFields">
         <div class="field"><label for="marketsStyle">Style</label>
           <div class="ctl"><select id="marketsStyle">
-            <option value="0">List</option>
             <option value="1">Globe</option>
+            <option value="0">List</option>
           </select></div></div>
         <p class="hint" id="marketsStyleHint"></p>
         <div id="globeFields">
@@ -381,6 +386,21 @@ body.drag-active { user-select: none; -webkit-user-select: none; }
       <div class="field" id="speedField"><label for="scrollSpeed">Scroll speed
         <div class="hint">How long each move takes.</div></label>
         <div class="ctl"><input type="range" id="scrollSpeed" min="15" max="120"><span class="val" id="scrollSpeedVal"></span></div></div>
+    </div>
+
+    <div class="subgroup">
+      <h3>Text</h3>
+      <div class="field"><label for="textColorOn">Text color
+        <div class="hint">Off: white text, with gray for the smaller details. On: tap the swatch to pick a color for the text on every screen; gray details get a dimmer shade of it. Colors that mean something stay as they are: green and red changes, open and closed markets, team colors, weather icons. The clock's own custom color, and holidays, win over this one.</div></label>
+        <div class="ctl colorctl">
+          <button class="swatch-btn" id="textSwatch" type="button" aria-label="Pick the text color" aria-expanded="false" aria-controls="textPop" hidden></button>
+          <label class="switch"><input type="checkbox" id="textColorOn"><span></span></label>
+          <div class="pop" id="textPop" role="dialog" aria-label="Text color" hidden>
+            <div class="wheel" id="textWheel" role="slider" aria-label="Text color" tabindex="0"><i id="textWheelDot"></i></div>
+            <div class="row2"><code id="textHex">#FFFFFF</code><button class="btn" id="textColorReset" type="button">White</button></div>
+          </div>
+        </div></div>
+      <div id="textPreview" style="margin-top:4px"></div>
       <div class="field"><label for="boldText">Bold text
         <div class="hint">Thicker letters, easier to read from across a room.</div></label>
         <div class="ctl"><select id="boldText">
@@ -875,7 +895,7 @@ ZONES.forEach(([v, l]) => $('tz').append(new Option(l, v)));
 function fillForm() {
   ['stocksEnabled', 'sparkline', 'changeSwap', 'sportsEnabled', 'clockEnabled', 'weatherEnabled', 'weatherHours', 'weatherDays', 'marketsEnabled', 'marketsWhenUsClosed', 'globeOutline', 'moversEnabled', 'focusLive', 'nightEnabled', 'scrollEnabled', 'celebrate', 'autoUpdate'].forEach(id => $(id).checked = !!cfg[id]);
   $('moversStyle').value = String(cfg.moversStyle ?? 0);
-  $('marketsStyle').value = String(cfg.marketsStyle ?? 0);
+  $('marketsStyle').value = String(cfg.marketsStyle ?? 1);
   for (const part of ['Land', 'Sea']) {
     $('globe' + part).value = (cfg['globe' + part] || '#FFFFFF').toLowerCase();
     $('globe' + part + 'Level').value = cfg['globe' + part + 'Level'] ?? 0;
@@ -892,10 +912,14 @@ function fillForm() {
   $('tz').value = cfg.tz;
   $('hostname').value = cfg.hostname;
   $('bootMessage').value = cfg.bootMessage || '';
-  showClockColor(cfg.clockColor || '#FFFFFF');
+  clockPicker.show(cfg.clockColor || '#FFFFFF');
   $('clockColorOn').checked = !!cfg.clockColorOn;
   $('clockSwatch').hidden = !cfg.clockColorOn;
-  openClockPop(false);
+  clockPicker.open(false);
+  textPicker.show(cfg.textColor || '#FFFFFF');
+  $('textColorOn').checked = !!cfg.textColorOn;
+  $('textSwatch').hidden = !cfg.textColorOn;
+  textPicker.open(false);
   $('hostPreview').textContent = cfg.hostname;
   $('finnhubKey').value = '';
   $('finnhubKey').placeholder = cfg.hasFinnhubKey ? 'Saved — type to replace' : 'Not set';
@@ -947,7 +971,7 @@ $('fwBtn').addEventListener('click', () => {
   xhr.open('POST', '/update'); xhr.send(fd);
 });
 
-// ---------- clock color ----------
+// ---------- color pickers (clock color, text color) ----------
 // Hue goes around the wheel (red at the top, clockwise), saturation from white in the middle
 // to full at the edge. Brightness stays full: the Brightness setting dims the whole panel.
 const hex2 = (n) => n.toString(16).padStart(2, '0');
@@ -962,78 +986,265 @@ function hexToHs(hex) {
   if (d) h = max === r ? ((g - b) / d) % 6 : max === g ? (b - r) / d + 2 : (r - g) / d + 4;
   return { h: (h * 60 + 360) % 360, s: max ? d / max : 0 };
 }
-function showClockColor(hex) {
-  const { h, s } = hexToHs(hex), c = 80, r = c - 9;  // wheel radius 80px; keep the marker inside it
-  const a = h * Math.PI / 180;
-  $('clockWheelDot').style.left = (c + Math.sin(a) * s * r) + 'px';
-  $('clockWheelDot').style.top = (c - Math.cos(a) * s * r) + 'px';
-  $('clockWheelDot').style.background = hex;
-  $('clockSwatch').style.background = hex;
-  $('clockHex').textContent = hex;
+// A swatch (id + 'Swatch') that opens a toggletip (id + 'Pop') with the wheel (id + 'Wheel').
+// onPick(hex) follows the drag; onDone(hex) runs when it's let go or reset to white.
+// The toggletip is fixed to the window (the cards clip anything that overflows them), placed
+// under the swatch and kept on screen, with its arrow pointing at the swatch. A tap outside
+// it or Escape closes it.
+function colorPicker(id, onPick, onDone) {
+  const sw = $(id + 'Swatch'), pop = $(id + 'Pop'), wheel = $(id + 'Wheel'), dot = $(id + 'WheelDot');
+  let drag = false, hex = '#FFFFFF';
+  const show = (h) => {
+    const { h: hue, s } = hexToHs(h), c = 80, r = c - 9;  // wheel radius 80px; keep the marker inside it
+    const a = hue * Math.PI / 180;
+    dot.style.left = (c + Math.sin(a) * s * r) + 'px';
+    dot.style.top = (c - Math.cos(a) * s * r) + 'px';
+    dot.style.background = h; sw.style.background = h;
+    $(id + 'Hex').textContent = h;
+  };
+  const open = (o) => {
+    pop.hidden = !o;
+    sw.setAttribute('aria-expanded', o);
+    if (!o) return;
+    const b = sw.getBoundingClientRect(), w = pop.offsetWidth, mid = b.left + b.width / 2;
+    const left = Math.max(8, Math.min(mid - w / 2, innerWidth - w - 8));
+    pop.style.left = left + 'px';
+    pop.style.top = (b.bottom + 10) + 'px';
+    pop.style.setProperty('--arrow', (mid - left) + 'px');
+  };
+  const pick = (e) => {
+    const box = wheel.getBoundingClientRect();
+    const dx = e.clientX - box.left - box.width / 2, dy = e.clientY - box.top - box.height / 2;
+    hex = hsvToHex((Math.atan2(dx, -dy) * 180 / Math.PI + 360) % 360, Math.min(1, Math.hypot(dx, dy) / (box.width / 2)));
+    show(hex); onPick(hex);
+  };
+  wheel.addEventListener('pointerdown', (e) => { drag = true; wheel.setPointerCapture(e.pointerId); pick(e); });
+  wheel.addEventListener('pointermove', (e) => { if (drag) pick(e); });
+  const up = () => { if (!drag) return; drag = false; onDone(hex); };
+  wheel.addEventListener('pointerup', up);
+  wheel.addEventListener('pointercancel', up);
+  addEventListener('scroll', () => { if (!pop.hidden && !drag) open(false); }, { passive: true });
+  addEventListener('resize', () => open(false));
+  sw.addEventListener('click', () => open(pop.hidden));
+  document.addEventListener('pointerdown', (e) => { if (!pop.hidden && !pop.contains(e.target) && e.target !== sw) open(false); });
+  document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !pop.hidden) { open(false); sw.focus(); } });
+  $(id + 'ColorReset').addEventListener('click', () => { show('#FFFFFF'); onDone('#FFFFFF'); });
+  return { show, open };
 }
-let wheelDrag = false, wheelHex = '#FFFFFF', wheelTimer = 0;
-function wheelPick(e) {
-  const box = $('clockWheel').getBoundingClientRect();
-  const dx = e.clientX - box.left - box.width / 2, dy = e.clientY - box.top - box.height / 2;
-  const h = (Math.atan2(dx, -dy) * 180 / Math.PI + 360) % 360;
-  const s = Math.min(1, Math.hypot(dx, dy) / (box.width / 2));
-  wheelHex = hsvToHex(h, s);
-  showClockColor(wheelHex);
-  clearTimeout(wheelTimer);  // the panel follows, a few times a second at most
-  wheelTimer = setTimeout(() => api('/api/clock-color', { color: wheelHex }).catch(() => {}), 80);
-}
-async function saveClockColor(hex) {
-  clearTimeout(wheelTimer);
+
+// Clock color: while you drag, the panel shows the clock in it; it's saved when you let go.
+let clockTimer = 0;
+const clockPicker = colorPicker('clock', (hex) => {
+  clearTimeout(clockTimer);  // the panel follows, a few times a second at most
+  clockTimer = setTimeout(() => api('/api/clock-color', { color: hex }).catch(() => {}), 80);
+}, async (hex) => {
+  clearTimeout(clockTimer);
   try {
     await api('/api/clock-color', { color: hex, save: true });
     cfg.clockColor = hex;
     saved.clockColor = hex;  // already saved, so it doesn't count as an unsaved change
-    dirty(); renderSummaries();
+    dirty();
   } catch { toast('Couldn\'t reach the ticker'); }
-}
-$('clockWheel').addEventListener('pointerdown', (e) => {
-  wheelDrag = true; $('clockWheel').setPointerCapture(e.pointerId); wheelPick(e);
-});
-$('clockWheel').addEventListener('pointermove', (e) => { if (wheelDrag) wheelPick(e); });
-const wheelUp = () => { if (!wheelDrag) return; wheelDrag = false; saveClockColor(wheelHex); };
-$('clockWheel').addEventListener('pointerup', wheelUp);
-$('clockWheel').addEventListener('pointercancel', wheelUp);
-// The toggletip: the swatch opens and closes it; a tap outside it or Escape closes it.
-// It's fixed to the window (the cards clip anything that overflows them), placed under the
-// swatch and kept on screen, with its arrow pointing at the swatch.
-function openClockPop(open) {
-  const pop = $('clockPop');
-  pop.hidden = !open;
-  $('clockSwatch').setAttribute('aria-expanded', open);
-  if (!open) return;
-  const sw = $('clockSwatch').getBoundingClientRect(), w = pop.offsetWidth;
-  const mid = sw.left + sw.width / 2;
-  const left = Math.max(8, Math.min(mid - w / 2, innerWidth - w - 8));
-  pop.style.left = left + 'px';
-  pop.style.top = (sw.bottom + 10) + 'px';
-  pop.style.setProperty('--arrow', (mid - left) + 'px');
-}
-addEventListener('scroll', () => { if (!$('clockPop').hidden && !wheelDrag) openClockPop(false); }, { passive: true });
-addEventListener('resize', () => openClockPop(false));
-$('clockSwatch').addEventListener('click', () => openClockPop($('clockPop').hidden));
-document.addEventListener('pointerdown', (e) => {
-  if (!$('clockPop').hidden && !$('clockPop').contains(e.target) && e.target !== $('clockSwatch')) openClockPop(false);
-});
-document.addEventListener('keydown', (e) => {
-  if (e.key === 'Escape' && !$('clockPop').hidden) { openClockPop(false); $('clockSwatch').focus(); }
 });
 $('clockColorOn').addEventListener('change', async (e) => {
   const on = e.target.checked;
   $('clockSwatch').hidden = !on;
-  openClockPop(false);
+  clockPicker.open(false);
   try {
     await api('/api/clock-color', { enabled: on });  // saved right away, like the color itself
     cfg.clockColorOn = on;
     saved.clockColorOn = on;
-    dirty(); renderSummaries();
+    dirty();
   } catch { e.target.checked = !on; $('clockSwatch').hidden = on; toast('Couldn\'t reach the ticker'); }
 });
-$('clockColorReset').addEventListener('click', () => { showClockColor('#FFFFFF'); saveClockColor('#FFFFFF'); });
+
+// Text color: an ordinary setting (Save to ticker); the open previews follow the drag.
+const setTextColor = (hex) => { cfg.textColor = hex; dirty(); };
+const textPicker = colorPicker('text', setTextColor, setTextColor);
+$('textColorOn').addEventListener('change', (e) => {
+  cfg.textColorOn = e.target.checked;
+  $('textSwatch').hidden = !cfg.textColorOn;
+  textPicker.open(false);
+  dirty();
+});
+
+// ---------- screen previews ----------
+// Each open screen shows a moving preview at the top of its settings. The frames are drawn by
+// the ticker with the same code that draws the panel (POST /api/preview), using the settings
+// on this page, saved or not. This page plays them: it holds each card (each stock, each
+// weather screen...) and slides to the next, like the panel. It never touches the panel.
+const PREVIEW_LOOK = ['textColorOn', 'textColor', 'clockColorOn', 'clockColor', 'sparkline', 'changeSwap',
+  'marketsStyle', 'globeOutline', 'globeLand', 'globeLandLevel', 'globeSea', 'globeSeaLevel', 'globeClosed',
+  'globeMarkets', 'moversStyle', 'moversCount', 'boldText', 'rotateSeconds', 'scrollSpeed'];
+const PV_W = 64, PV_H = 32, PV_GAP = 4, PV_DOT = 8;  // canvas pixels per LED
+const pvLook = () => Object.fromEntries(PREVIEW_LOOK.map(k => [k, cfg[k]]));
+
+// RGB565 -> canvas RGBA (as one little-endian 32-bit word). Unlit LEDs show faintly.
+const PV_RGBA = new Uint32Array(65536);
+for (let v = 0; v < 65536; v++) {
+  const r = Math.round((v >> 11) * 255 / 31), g = Math.round((v >> 5 & 63) * 255 / 63), b = Math.round((v & 31) * 255 / 31);
+  PV_RGBA[v] = v ? (255 << 24 | b << 16 | g << 8 | r) >>> 0 : 0xFF0E0E0E;
+}
+// The black around each round LED, laid over the scaled-up picture.
+const pvMask = (() => {
+  const c = document.createElement('canvas');
+  c.width = PV_W * PV_DOT; c.height = PV_H * PV_DOT;
+  const x = c.getContext('2d');
+  x.fillStyle = '#000'; x.fillRect(0, 0, c.width, c.height);
+  x.globalCompositeOperation = 'destination-out';
+  for (let j = 0; j < PV_H; j++) for (let i = 0; i < PV_W; i++) {
+    x.beginPath(); x.arc((i + .5) * PV_DOT, (j + .5) * PV_DOT, PV_DOT * .42, 0, 2 * Math.PI); x.fill();
+  }
+  return c;
+})();
+
+// One request at a time: the ticker draws previews between its own frames.
+let pvBusy = false;
+async function pvFetch(body) {
+  pvBusy = true;
+  try {
+    const r = await fetch('/api/preview', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    if (!r.ok) throw new Error('preview ' + r.status);
+    const buf = await r.arrayBuffer(), dv = new DataView(buf);
+    const count = dv.getUint16(0, true), frames = [];
+    for (let i = 0, off = 8; i < count; i++, off += 2 + PV_W * PV_H * 2)
+      frames.push({ rep: dv.getUint16(off, true), px: new Uint16Array(buf.slice(off + 2, off + 2 + PV_W * PV_H * 2)) });
+    return frames;
+  } finally { pvBusy = false; }
+}
+
+// The frames of one card, from the ticker. A card that moves forever (the globe, the movers
+// tape) is fetched a second or so at a time, just ahead of where it's playing; any other card
+// is fetched once for its whole turn (a frame that doesn't change comes once).
+class PvStream {
+  constructor(card, from = 0) {
+    this.card = card; this.look = JSON.stringify(pvLook());
+    this.frames = []; this.end = from; this.done = false; this.fails = 0;
+  }
+  pump(t) {
+    const c = this.card;
+    if (pvBusy || this.done || this.fails > 3 || (c.endless && this.end > t + 1.5)) return;
+    if (c.endless && this.end < t) this.end = t;  // fell behind (the page was hidden): skip ahead
+    const n = c.endless ? Math.round(1 / c.dt) : c.n, t0 = this.end;
+    if (!c.endless) this.done = true;
+    pvFetch({ key: c.key, game: !!c.game, t: t0, dt: c.dt, n, look: JSON.parse(this.look) }).then(frames => {
+      let at = t0;
+      for (const f of frames) { this.frames.push({ t: at, px: f.px }); at += f.rep * c.dt; }
+      this.end = t0 + n * c.dt;
+      this.fails = 0;
+    }).catch(() => { this.fails++; this.done = false; });
+  }
+  at(t) {  // the frame showing at t (the first one until then)
+    let f = null;
+    for (const x of this.frames) { if (x.t <= t + 1e-6) f = x; else break; }
+    if (this.card.endless) while (this.frames.length > 2 && this.frames[1].t < t - 1) this.frames.shift();
+    return (f || this.frames[0])?.px || null;
+  }
+}
+
+class PvPlayer {
+  constructor(key, body) {
+    this.key = key;
+    this.box = el('div', { class: 'preview' }, this.canvas = el('canvas', { width: PV_W * PV_DOT, height: PV_H * PV_DOT, 'aria-label': 'Preview' }),
+      this.note = el('div', { class: 'pv-note' }));
+    body.prepend(this.box);
+    this.ctx = this.canvas.getContext('2d');
+    this.small = new ImageData(PV_W, PV_H);
+    this.tmp = document.createElement('canvas'); this.tmp.width = PV_W; this.tmp.height = PV_H;
+    this.body = body; this.visible = false; this.cur = null; this.next = null; this.last = null;
+    new IntersectionObserver(([e]) => { this.visible = e.isIntersecting; }).observe(this.box);
+  }
+  cards() {
+    const H = Math.max(2, cfg.rotateSeconds || 5);
+    const still = (key, extra = {}) => ({ key, dt: H, n: 1, ...extra });
+    switch (this.key) {
+      case 'clock': return [status?.holiday && status.holiday !== 'none' ? { key: '#clock', dt: .05, n: 40 } : still('#clock')];
+      case 'weather': return [still('#weather'), cfg.weatherHours && still('#wx-hours'), cfg.weatherDays && still('#wx-days')].filter(Boolean);
+      case 'stocks': {
+        // A stock that swaps to the dollar change is fetched for its whole turn (at most 90 frames).
+        const dt = Math.max(1 / 15, H / 90);
+        return cfg.stocks.map(q => cfg.changeSwap ? { key: q.symbol, dt, n: Math.ceil(H / dt) } : still(q.symbol));
+      }
+      case 'movers': return [{ key: '#movers', endless: true, dt: 1 / Math.min(30, Math.max(10, cfg.scrollSpeed)) }];
+      case 'markets': return [cfg.marketsStyle == 1 ? { key: '#markets', endless: true, dt: 1 / 15 } : still('#markets')];
+      case 'text': {  // a few screens, to see the text color and bold text on
+        const stock = cfg.stocks[0], game = status?.games?.[0];
+        return [still('#clock'), cfg.weatherPlace && still('#weather'), stock && still(stock.symbol),
+          game && still(game.eventId, { game: true })].filter(Boolean);
+      }
+      case 'games': return (status?.games || []).filter(g => cfg.teams.some(t => t.league === g.league && (t.abbr === g.away || t.abbr === g.home)))
+        .map(g => still(g.eventId, { game: true }));
+    }
+    return [];
+  }
+  emptyNote() {
+    return { stocks: 'Add a symbol to see a preview.', games: status ? 'No games within 48 hours to preview.' : 'Loading…' }[this.key] || '';
+  }
+  stream(card, from) { return new PvStream(card, from); }
+  tick(now) {
+    if (this.body.hidden || !this.visible || document.hidden || !cfg) { this.start = null; return; }
+    const list = this.cards();
+    this.note.textContent = list.length ? '' : this.emptyNote();
+    if (!list.length) { this.paint(null); return; }
+    const H = Math.max(2, cfg.rotateSeconds || 5), S = cfg.scrollEnabled ? (PV_W + PV_GAP) / Math.max(10, cfg.scrollSpeed) : 0;
+    const same = (a, b) => a && b && a.key === b.key && !!a.endless === !!b.endless && a.n === b.n && a.dt === b.dt;
+    if (this.start == null || !this.cur) {
+      this.start = now; this.i = 0; this.cur = this.stream(list[0]); this.next = null;
+    }
+    let t = (now - this.start) / 1000;
+    // The card shown may have gone (a stock removed): start again from the first.
+    if (!list.some(c => same(c, this.cur.card))) { this.start = now; this.i = 0; this.cur = this.stream(list[0], 0); t = 0; }
+    // Settings changed: fetch again from here on, showing the old frames meanwhile.
+    const look = JSON.stringify(pvLook());
+    if (this.cur.look !== look) {
+      const old = this.cur, fresh = this.stream(this.cur.card, this.cur.card.endless ? t : 0);
+      fresh.fallback = old; this.cur = fresh; if (this.next) this.next = this.stream(this.next.card);
+    }
+    const c = this.cur.card;
+    if (c.endless) {  // one card that never stops (the globe, the tape): no turns
+      this.cur.pump(t);
+      this.paint(this.frameOf(this.cur, t));
+      return;
+    }
+    const nextCard = list[(this.i + 1) % list.length];
+    if (list.length > 1 && (!this.next || !same(this.next.card, nextCard))) this.next = this.stream(nextCard);
+    this.cur.pump(t);
+    if (list.length > 1 && t > H - 2) this.next.pump(0);
+    if (t < H || list.length === 1 && t < H + S) {
+      this.paint(this.frameOf(this.cur, Math.min(t, H)));
+    } else if (t < H + S) {
+      const u = (t - H) / S, eased = .5 - .5 * Math.cos(Math.PI * u);
+      this.paint(this.frameOf(this.cur, H), this.frameOf(this.next, 0), Math.round(eased * (PV_W + PV_GAP)));
+    } else {  // on to the next card (with one card: its next turn, fetched again)
+      this.start += (H + S) * 1000;
+      this.i = (this.i + 1) % list.length;
+      this.cur = list.length > 1 ? this.next : this.stream(c);
+      if (list.length === 1) this.cur.fallback = { at: () => this.last };
+      this.next = null;
+    }
+  }
+  frameOf(st, t) { return st.at(t) || st.fallback?.at(t) || null; }
+  // Draws `from`, or `from` slid `offset` LEDs left with `to` following after the gap.
+  paint(from, to, offset = 0) {
+    const out = new Uint32Array(this.small.data.buffer);
+    for (let y = 0; y < PV_H; y++) for (let x = 0; x < PV_W; x++) {
+      const sx = x + offset;
+      const v = sx < PV_W ? (from ? from[y * PV_W + sx] : 0) : sx < PV_W + PV_GAP ? 0 : (to ? to[y * PV_W + sx - PV_W - PV_GAP] : 0);
+      out[y * PV_W + x] = PV_RGBA[v];
+    }
+    if (!to) this.last = from;
+    this.tmp.getContext('2d').putImageData(this.small, 0, 0);
+    this.ctx.imageSmoothingEnabled = false;
+    this.ctx.drawImage(this.tmp, 0, 0, this.canvas.width, this.canvas.height);
+    this.ctx.drawImage(pvMask, 0, 0);
+  }
+}
+const players = [...document.querySelectorAll('.screen')].map(sec => new PvPlayer(sec.dataset.key, sec.querySelector('.screen-body')));
+players.push(new PvPlayer('text', $('textPreview')));
+(function pvLoop(now) {
+  for (const p of players) p.tick(now);
+  requestAnimationFrame(pvLoop);
+})(performance.now());
 
 // ---------- holidays ----------
 function renderHoliday() {

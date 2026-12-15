@@ -67,6 +67,11 @@ uint16_t scaleColor(uint16_t c, float f);  // the same color at f (0-1) of its b
 // ESPN team colors are often very dark (navy, black) and vanish on LEDs; this brightens them.
 uint16_t teamColor(const String& hex, const String& altHex);
 
+// The text color setting (0xRRGGBB; 0xFFFFFF = off): text drawn white or gray from now on is
+// drawn in this color instead, gray as a dimmer shade of it. Colored text is left alone.
+void setTextTint(uint32_t rgb888);
+uint32_t textTint();
+
 // y is the TOP of the text for both fonts.
 int textWidth(const String& s, Font f);
 void text(int x, int y, const String& s, uint16_t color, Font f = Font::Normal);

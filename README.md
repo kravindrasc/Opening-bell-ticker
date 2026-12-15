@@ -150,6 +150,8 @@ The page has two parts: **Screens**, one expandable card per kind of screen, and
 
 **Screens.** Each card has an on/off switch and a one-line summary; tap it to open its settings. Drag a card by its grip (or focus the grip and use the arrow keys) to change the order the screens appear in on the ticker. The default order is Clock, Weather, Stocks, Biggest movers, World markets, Games. The order is saved with the Save button.
 
+**Previews.** An open card starts with a moving preview of that screen, drawn as round LEDs. The ticker draws the frames itself, with the same code that drives the panel (`POST /api/preview`), so it looks exactly like the real thing. It uses the settings on the page, saved or not, so a color or style shows there before you save. Like the panel, it holds each stock, weather screen or game, then slides to the next; the globe keeps turning and the movers tape keeps running. The ticker draws preview frames between its own (never during a slide), and only while a card is open and on screen, so the panel keeps its pace.
+
 - **Clock:** the local time (12-hour, big digits) and the date, once per rotation. It updates while it's on screen when the minute changes. On holidays it dresses up (see *Holiday clocks* below). **Custom color** (off by default): when it's on, a small swatch appears beside the switch; tap it to open a color wheel in a little pop-up (tap outside it or press Escape to close). The time uses it, and the date and AM/PM use a dimmer shade of it. Off, the clock is the usual white time and gray date, and the color you picked is remembered for next time. While you drag, the ticker jumps to the clock and shows it in that color; it's saved when you let go, and **White** goes back to white. Holidays keep their own colors.
 - **Stocks & indices:** add any Yahoo Finance symbol (`AAPL`, `SPY`, `^GSPC`, `BTC-USD`), set a short label for the panel, and reorder. Live prices show next to each symbol. The optional Finnhub API key (a backup stock source) is here too.
   - **Show the dollar change too** (off by default): partway through each stock's turn on screen, the change slides over from the percentage to the dollar change (points for an index such as `^GSPC`). The slide stays inside the space the numbers already take up: the percentage leaves at its left edge and the dollar change comes in at its right. The slide is timed from the screen's rotation time, so it never runs while the screens themselves are scrolling:
@@ -174,7 +176,7 @@ The page has two parts: **Screens**, one expandable card per kind of screen, and
 
   ![Biggest movers](mockups/movers-panel.gif)
 - **World markets:** one screen listing six exchanges (JPX, HKEX, SSE, XETRA, LSE, NYSE) with a green dot when open and a red dot when closed. It works from each exchange's hours, lunch breaks and daylight saving time, plus holidays: the NYSE's holiday rules are built in, and every exchange is also checked against Yahoo Finance's market-time feed every 15 minutes, which skips holidays (including lunar-calendar ones in Hong Kong and Shanghai) and knows early closes. Without internet, it falls back to the built-in hours and NYSE holidays. "Only while US markets are closed" hides it during NYSE trading hours.
-  - **Style:** **List** (the default) shows all six exchanges at once. **Globe** shows a turning globe instead:
+  - **Style:** **Globe** (the default) shows a turning globe. **List** shows all six exchanges at once instead. About the globe:
     - It stops on New York, then London and Frankfurt, then Tokyo, Hong Kong and Shanghai, for 5 seconds each. At each stop the exchanges there fade in, as a dot on the globe and in a list beside it: an open exchange's dot pulses green, a closed one is steady blue.
     - The globe never stops, not even while it scrolls in or out: at a stop it drifts slowly east (2° a second), then the dots fade out and it speeds up toward the next stop, zooming out to the whole Earth on the way and back in as it lands. The speed rises and falls smoothly, timed so the land moves at an even pace across the panel even while the zoom slides the globe sideways. Shorter hops (New York to Europe) zoom out less.
     - The night side is shaded from the sun's real position, so the dark part is where it's night right now.
@@ -194,7 +196,8 @@ The page has two parts: **Screens**, one expandable card per kind of screen, and
 
 - **Brightness:** the panel follows the slider as you drag and saves when you let go.
 - **Night mode:** dim or switch the panel off between two hours.
-- **Rotation:** how long each screen pauses, whether screens scroll to the next one (marquee) or switch instantly, scroll speed, and bold text.
+- **Rotation:** how long each screen pauses, whether screens scroll to the next one (marquee) or switch instantly, and scroll speed.
+- **Text:** **Text color** (off by default) recolors the text on every screen: white text takes the color, and gray details a dimmer shade of it. Colors that mean something stay as they are: green and red changes, open and closed markets, team colors and weather icons. The clock's own **Custom color**, and holiday clocks, win over it. Pick it from a color wheel like the clock's; a preview just below shows a few screens in it. **Bold text** makes letters thicker, for scores and prices or for all text.
 - **Device:** time zone, device name (changes the `.local` address), startup message, restart, change WiFi network.
   - **Startup message:** the first line on the panel while the ticker starts up, `TICKER` unless you change it. Handy for a gift: put the recipient's name there, and change it any time later. Up to 15 characters; 10 or fewer show in the larger font. Leaving it blank goes back to `TICKER`.
 - **Firmware:** automatic updates from GitHub (on by default), **Check now**, or upload a `firmware.bin` yourself. See *Updating gifted devices* below.
@@ -260,6 +263,7 @@ src/
   globe.*         the world markets globe: timeline, sun position, globe drawing
   landmask.h      land / sea map for the globe (generated by tools/gen_landmask.py)
   web.*           settings page + JSON API
+  preview.h       screen previews for the settings page (drawn on the display task)
   web/index.html  the settings page itself (plain HTML/CSS/JS, no build step)
 ```
 
