@@ -393,21 +393,32 @@ static void drawList(const GlobeState& g, const Stop& s, const Market* m, bool k
 }
 
 // World time's right half: each place on two lines, centred vertically: a dot (amber by day,
-// blue by night) and the label, then the time in the number font with AM / PM after it.
+// blue by night) and the label, then the time with A or P after it ("12:09 PM" is too wide for
+// the space beside the globe), both in the 4x6 font (where M and N differ, unlike the tiny
+// one). A label too wide for it there (four letters fit) puts every label shown in the tiny
+// font, so they match.
 static void drawZoneList(const GlobeState& g, const Stop& s, const GlobeLook& look, time_t now, bool known) {
   const int pitch = 16;
-  int top = (PANEL_H - (s.count * pitch - 3)) / 2;
   uint16_t ink = scaleColor(Colors::White, g.fade);
+  Font labelF = Font::Mid;
+  for (int k = 0; k < s.count; k++) {
+    String l = look.labels[s.exchange[k]];
+    l.toUpperCase();
+    if (41 + textWidth(l, Font::Mid) > PANEL_W) labelF = Font::Tiny;
+  }
+  int top = (PANEL_H - (s.count * pitch - 2)) / 2;  // (each place 14 rows tall)
   for (int k = 0; k < s.count; k++) {
     int i = s.exchange[k], y = top + k * pitch;
     ZoneTime zt = zoneLocal(look.zones[i], now);
     uint16_t c = !known ? Colors::DimGray : zt.day ? Colors::Amber : Colors::Blue;
     smallDot(36, y + 1, scaleColor(c, g.fade));
-    text(41, y, look.labels[i], ink, Font::Tiny);
+    String label = look.labels[i];
+    if (labelF == Font::Mid) label.toUpperCase();
+    text(41, labelF == Font::Mid ? y : y + 1, label, ink, labelF);
     if (!known) continue;
     String clock = zoneClock(zt);
-    text(36, y + 7, clock, ink, Font::Mid);
-    text(36 + textWidth(clock, Font::Mid) + 1, y + 8, zoneAmPm(zt), ink, Font::Tiny);  // ("10:37 AM" just fits)
+    text(36, y + 8, clock, ink, Font::Mid);
+    text(36 + textWidth(clock, Font::Mid) + 2, y + 8, zt.hour < 12 ? "A" : "P", ink, Font::Mid);
   }
 }
 

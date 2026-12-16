@@ -27,16 +27,14 @@ bool stockSideStyle(const StockQuote& q);
 // A stock whose screen has a chart that draws itself as it slides in (Indices trend, or side
 // by side with intraday prices), so it's redrawn while it slides in and while it's on screen.
 bool stockChartDraws(const StockQuote& q);
-// How long a chart takes to draw itself: set from the slide that brings it in (trendDrawFor),
-// so that 80% of the line's width is drawn just as the slide lands; the rest glides in
-// after.
+// How long a chart takes to draw itself: set from the slide that brings it in (trendDrawFor).
 extern float trendDrawS;
 static const float TREND_DRAW_MIN_S = 0.8f, TREND_DRAW_MAX_S = 8.0f;
-// The draw's ease (cubic-bezier(0.45, 0, 0.2, 1), see drawTrendChart) reaches 80% of the
-// width this far through its time.
+// The draw's length is still set as when its ease (then cubic-bezier(0.45, 0, 0.2, 1))
+// reached 80% of the width this far through its time; cubic-bezier(0.25, 0.1, 0.25, 1), now, has drawn about 83%
+// by then.
 static const float TREND_LANDED_AT = 0.52915f;
-// The draw for a slide in of `slideSeconds`: it starts TREND_DELAY_S in and is 80% drawn as
-// the slide lands.
+// The draw for a slide in of `slideSeconds`: it starts TREND_DELAY_S in.
 inline float trendDrawFor(float slideSeconds) {
   float d = (slideSeconds - 0.375f) / TREND_LANDED_AT;  // (0.375 = TREND_DELAY_S)
   return d < TREND_DRAW_MIN_S ? TREND_DRAW_MIN_S : d > TREND_DRAW_MAX_S ? TREND_DRAW_MAX_S : d;
