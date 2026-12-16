@@ -11,7 +11,7 @@
 // stockSwapDistance. Anything in between is part-way through the slide.
 // nameOffset: how far (pixels) the symbol has run toward its full name (see stockNameLap).
 // trendT: seconds since the stock landed. An index shown as "Indices trend" (stockTrendStyle)
-// draws its chart over the first TREND_DRAW_S, then the latest price flashes slowly; on a
+// draws its chart over the first trendDrawS, then the latest price flashes slowly; on a
 // stock's sparkline the latest price flashes from the start (0 = not landed yet, -1 = still).
 void drawStock(const StockQuote& q, float swap = 0, int nameOffset = 0, float trendT = -1);
 // "Indices trend": an index (a ^ symbol) drawn as a big chart of the session that draws
@@ -27,7 +27,20 @@ bool stockSideStyle(const StockQuote& q);
 // A stock whose screen has a chart that draws itself as it slides in (Indices trend, or side
 // by side with intraday prices), so it's redrawn while it slides in and while it's on screen.
 bool stockChartDraws(const StockQuote& q);
-static const float TREND_DRAW_S = 3.6f;     // how long an index trend's chart takes to draw
+// How long a chart takes to draw itself: set from the slide that brings it in (trendDrawFor),
+// so that 80% of the line's width is drawn just as the slide lands; the rest glides in
+// after.
+extern float trendDrawS;
+static const float TREND_DRAW_MIN_S = 0.8f, TREND_DRAW_MAX_S = 8.0f;
+// The draw's ease (cubic-bezier(0.45, 0, 0.2, 1), see drawTrendChart) reaches 80% of the
+// width this far through its time.
+static const float TREND_LANDED_AT = 0.52915f;
+// The draw for a slide in of `slideSeconds`: it starts TREND_DELAY_S in and is 80% drawn as
+// the slide lands.
+inline float trendDrawFor(float slideSeconds) {
+  float d = (slideSeconds - 0.375f) / TREND_LANDED_AT;  // (0.375 = TREND_DELAY_S)
+  return d < TREND_DRAW_MIN_S ? TREND_DRAW_MIN_S : d > TREND_DRAW_MAX_S ? TREND_DRAW_MAX_S : d;
+}
 static const float TREND_PULSE_S = 2.0f;    // one slow flash of the end point
 static const float TREND_TRAIL_S = 1.4f;    // a newly drawn column's glow fades over this
 static const float TREND_DELAY_S = 0.375f;  // from the start of the slide in to the start of the draw

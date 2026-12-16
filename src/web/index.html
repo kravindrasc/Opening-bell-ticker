@@ -154,6 +154,12 @@ h3 { font-size: 14px; margin: 0 0 6px; }
 .screen.settling { transition: transform .15s ease-out; }
 .screen.off .screen-title h2 { color: var(--muted); }
 body.drag-active { user-select: none; -webkit-user-select: none; }
+/* list rows that drag to reorder (stocks) */
+.grip.row-grip { width: 28px; height: 34px; margin-left: -6px; }
+.row.dragging { position: relative; z-index: 5; background: var(--card); box-shadow: 0 8px 22px rgba(0,0,0,.2);
+  border-radius: 10px; border-top-color: transparent; transition: none; }
+.row.dragging .grip { cursor: grabbing; }
+.row.settling { transition: transform .15s ease-out; }
 /* screen previews: the panel's 64x32 LEDs, drawn by the ticker itself (POST /api/preview) */
 .preview { background: #000; border-radius: 12px; padding: 10px; margin: 0 0 12px; position: relative; }
 .preview canvas { display: block; width: 100%; max-width: 384px; aspect-ratio: 2 / 1; margin: 0 auto; image-rendering: pixelated; }
@@ -216,7 +222,7 @@ body.drag-active { user-select: none; -webkit-user-select: none; }
           <button class="btn primary" type="submit">Add</button>
         </form>
         <div class="chips" id="quickStocks"></div>
-        <p class="hint">Any Yahoo Finance symbol works: stocks (AAPL), ETFs (SPY), indices (^GSPC), crypto (BTC-USD). The label is what shows on the panel (up to about 6 characters).</p>
+        <p class="hint">Any Yahoo Finance symbol works: stocks (AAPL), ETFs (SPY), indices (^GSPC), crypto (BTC-USD). The label is what shows on the panel (up to about 6 characters). Drag <span class="grip-inline" aria-hidden="true"></span> to change the order they appear in.</p>
         <div class="field" style="margin-top:8px"><label for="sparkline">Sparkline
           <div class="hint">A chart of the trading session, stretched across its width whatever the time of day: green or red with a soft fill while the market is open, blue (the last session) while it's closed. While the market is open its latest price flashes slowly, green if the stock is up and red if it's down. Off shows the name, the price and the change on rows of their own, with a moon in the corner while the market is closed.</div></label>
           <div class="ctl"><label class="switch"><input type="checkbox" id="sparkline"><span></span></label></div></div>
@@ -703,8 +709,62 @@ for (const sec of document.querySelectorAll('.screen')) {
   });
 }
 
+// A grip that drags its list row up and down to reorder `arr` (the list's items, one row
+// each, in order): the row follows the pointer and the others make room as it passes their
+// middle, as with the screens above. Arrow keys on a focused grip move it one place.
+function rowGrip(arr, i, rerender, name) {
+  const grip = el('button', { class: 'grip row-grip', type: 'button', 'aria-label': `Drag to reorder ${name}` });
+  let startY = 0, pointer = null, row = null;
+  grip.addEventListener('pointerdown', (e) => {
+    if (e.button !== 0) return;
+    e.preventDefault();
+    row = grip.closest('.row');
+    pointer = e.pointerId; startY = e.clientY;
+    grip.setPointerCapture(pointer);
+    row.classList.remove('settling'); row.classList.add('dragging');
+    document.body.classList.add('drag-active');
+  });
+  grip.addEventListener('pointermove', (e) => {
+    if (e.pointerId !== pointer) return;
+    for (;;) {  // (the neighbour moves, not the dragged row: see the screens' drag)
+      const dy = e.clientY - startY, prev = row.previousElementSibling, next = row.nextElementSibling;
+      if (next && dy > next.offsetHeight / 2) { row.before(next); startY += next.offsetHeight; }
+      else if (prev && -dy > prev.offsetHeight / 2) { row.after(prev); startY -= prev.offsetHeight; }
+      else break;
+    }
+    row.style.transform = `translateY(${e.clientY - startY}px)`;
+  });
+  const end = (e) => {
+    if (e.pointerId !== pointer) return;
+    pointer = null;
+    row.classList.remove('dragging'); row.classList.add('settling');
+    row.style.transform = '';
+    document.body.classList.remove('drag-active');
+    const order = [...row.parentElement.children].map(r => +r.dataset.i);
+    if (order.some((v, k) => v !== k)) {
+      const items = order.map(k => arr[k]);
+      arr.splice(0, arr.length, ...items);
+      dirty();
+    }
+    setTimeout(rerender, 160);  // (after it settles)
+  };
+  grip.addEventListener('pointerup', end);
+  grip.addEventListener('pointercancel', end);
+  grip.addEventListener('keydown', (e) => {
+    const d = e.key === 'ArrowUp' ? -1 : e.key === 'ArrowDown' ? 1 : 0;
+    if (!d || i + d < 0 || i + d >= arr.length) return;
+    e.preventDefault();
+    move(arr, i, d); rerender(); dirty();
+    const again = [...document.querySelectorAll('.row-grip')].find(g => g.dataset.key === name + '@' + (i + d));
+    if (again) again.focus();
+  });
+  grip.dataset.key = name + '@' + i;
+  return grip;
+}
+
 // ---------- stocks ----------
 function renderStocks() {
+  if (document.querySelector('#stockList .row.dragging')) return;  // (not mid-drag: the status refresh waits)
   const list = $('stockList'); list.replaceChildren();
   if (!cfg.stocks.length) list.append(el('li', { class: 'empty' }, 'No symbols yet.'));
   cfg.stocks.forEach((s, i) => {
@@ -718,9 +778,14 @@ function renderStocks() {
     }
     const label = el('input', { type: 'text', class: 'label-input', placeholder: 'Label', maxlength: '10', value: s.label || '' });
     label.addEventListener('input', () => { s.label = label.value.toUpperCase(); dirty(); });
-    list.append(el('li', { class: 'row' },
+    const row = el('li', { class: 'row' },
+      rowGrip(cfg.stocks, i, renderStocks, s.symbol),
       el('div', { class: 'main' }, el('div', { class: 'title sym' }, s.symbol), el('div', { class: cls }, meta)),
-      label, iconBtns(cfg.stocks, i, renderStocks)));
+      label,
+      el('div', { class: 'icon-btns' }, el('button', { class: 'icon', title: 'Remove', type: 'button',
+        onclick: () => { cfg.stocks.splice(i, 1); renderStocks(); dirty(); } }, '✕')));
+    row.dataset.i = i;
+    list.append(row);
   });
   const quick = $('quickStocks'); quick.replaceChildren();
   QUICK.filter(q => !cfg.stocks.some(s => s.symbol === q.symbol)).forEach(q =>

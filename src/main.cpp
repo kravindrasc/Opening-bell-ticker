@@ -50,6 +50,10 @@ static const int SLIDE_GAP = 4;  // blank columns between slides while scrolling
 // globe take longer still, so the turning globe doesn't look rushed.
 static const float SLIDE_STRETCH = 1.15f;
 static const float GLOBE_SLIDE_STRETCH = 1.3f;
+// How long an ordinary slide (not to or from the globe) takes at the scroll speed.
+static float slideSeconds() {
+  return (PANEL_W + SLIDE_GAP) / (float)max(10, (int)settings.scrollSpeed) * SLIDE_STRETCH;
+}
 // Long runs (the movers tape, a full name) speed up and slow down over this long at each end.
 static const float TAPE_RAMP_MS = 1000, NAME_RAMP_MS = 700;
 static const uint32_t ROLL_MS = 400;  // how long a changed number takes to roll into place
@@ -409,7 +413,7 @@ static void previewFrame(int i, Canvas* into) {
   float keepClock = clockAnimT, keepMovers = moversOffset, keepGlobe = globeT, keepLeaving = globeLeaving;
   float keepSwap = changeSwap;
   int keepName = nameOffset;
-  float keepTrend = trendT;
+  float keepTrend = trendT, keepDraw = trendDrawS;
   String keepTrendKey = trendKey;
   String keepSwapKey = changeSwapKey;
   int keepLap = moversLap;
@@ -429,6 +433,7 @@ static void previewFrame(int i, Canvas* into) {
   changeSwapKey = "";
   trendKey = job.key;
   trendT = max(0.0f, t + job.slide);
+  trendDrawS = trendDrawFor(slideSeconds());
   int lap = 0, dist = 0;
   if (job.game) {
     for (auto& g : dataStore.games) if (g.eventId == job.key) lap = gameNameLap(g);
@@ -453,7 +458,7 @@ static void previewFrame(int i, Canvas* into) {
   unlockData();
 
   clockAnimT = keepClock; moversOffset = keepMovers; globeT = keepGlobe; globeLeaving = keepLeaving;
-  changeSwap = keepSwap; nameOffset = keepName; changeSwapKey = keepSwapKey; trendT = keepTrend; trendKey = keepTrendKey; moversLap = keepLap; cel.on = keepCel;
+  changeSwap = keepSwap; nameOffset = keepName; changeSwapKey = keepSwapKey; trendT = keepTrend; trendDrawS = keepDraw; trendKey = keepTrendKey; moversLap = keepLap; cel.on = keepCel;
 }
 
 void previewService() {
@@ -979,11 +984,12 @@ void loop() {
           trendKey = current.key;
           trendStartMs = phaseStart;
           trendT = 0;
+          trendDrawS = trendDrawFor(slideSeconds());
         }
         trendFor = phaseStart;
         trendFromSlide = false;
         float e = (int32_t)(now - trendStartMs) / 1000.0f;
-        if (now - lastTrendFrame >= (trendCard && e < TREND_DELAY_S + TREND_DRAW_S + TREND_TRAIL_S ? 16u : 33u)) {
+        if (now - lastTrendFrame >= (trendCard && e < TREND_DELAY_S + trendDrawS + TREND_TRAIL_S ? 16u : 33u)) {
           lastTrendFrame = now;
           trendT = e;
           renderCard(current, curSlide);
@@ -1036,7 +1042,7 @@ void loop() {
           present(curSlide);
         }
       }
-      bool nameMoving = (lap > 0 && nameOffset > 0 && nameOffset < lap) || (trendCard && trendT < TREND_DELAY_S + TREND_DRAW_S + TREND_TRAIL_S);
+      bool nameMoving = (lap > 0 && nameOffset > 0 && nameOffset < lap) || (trendCard && trendT < TREND_DELAY_S + trendDrawS + TREND_TRAIL_S);
       delay(tapeMoving || globeMoving || nameMoving ? 2 : 20);  // moving things need smooth frames
       break;
     }
@@ -1126,7 +1132,10 @@ void loop() {
           unlockData();
           if (trendIn) {
             lastTrendSlideFrame = now;
-            if (trendKey != upcoming.key || !trendFromSlide) { trendKey = upcoming.key; trendStartMs = phaseStart; trendFromSlide = true; }
+            if (trendKey != upcoming.key || !trendFromSlide) {
+              trendKey = upcoming.key; trendStartMs = phaseStart; trendFromSlide = true;
+              trendDrawS = trendDrawFor(durationMs / 1000.0f);  // (ends as this slide lands)
+            }
             trendT = (now - trendStartMs) / 1000.0f;
             renderCard(upcoming, nextSlide);
             redrawn = true;
