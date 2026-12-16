@@ -202,6 +202,20 @@ static uint16_t ditherMix(uint16_t a, uint16_t b, float k, int x, int y) {
   return (ch(11, 31) << 11) | (ch(5, 63) << 5) | ch(0, 31);
 }
 
+// A color given in floats (0..255), for pixel (x, y): each channel takes the panel's next
+// level up at its own threshold in a 4x4 ordered (Bayer) pattern, rather than every pixel
+// rounding down together, so a color easing through the panel's few levels moves smoothly.
+static uint16_t ditherRGB(float r, float g, float b, int x, int y) {
+  static const uint8_t BAYER[4][4] = {{0, 8, 2, 10}, {12, 4, 14, 6}, {3, 11, 1, 9}, {15, 7, 13, 5}};
+  float t = (BAYER[y & 3][x & 3] + 0.5f) / 16;
+  auto ch = [&](float v, int levels) {
+    float l = constrain(v, 0.0f, 255.0f) / 255.0f * levels;
+    int lo = (int)floorf(l);
+    return min(levels, l - lo > t ? lo + 1 : lo);
+  };
+  return (ch(r, 31) << 11) | (ch(g, 63) << 5) | ch(b, 31);
+}
+
 static void unpack565(uint16_t v, float* o) {
   o[0] = ((v >> 11) & 31) * 255 / 31.0f; o[1] = ((v >> 5) & 63) * 255 / 63.0f; o[2] = (v & 31) * 255 / 31.0f;
 }
@@ -217,23 +231,23 @@ static void chartColor(const StockQuote& q, float ext, float* o) {
 }
 
 // The latest price on a chart: a single pixel flashing slowly (one flash every TREND_PULSE_S,
-// `s` seconds in; in 16 steps per flash, so the settings page's previews can send each step
-// once). At its brightest it's full green (lifted a little toward white: DOT_WHITE) when the stock is up, red when it's down
+// `s` seconds in, smoothly: the brightness is continuous and dithered between the panel's
+// levels, ditherRGB). At its brightest it's full green (lifted a little toward white: DOT_WHITE) when the stock is up, red when it's down
 // (light gray if unchanged), blue during pre-market and after-hours trading; nearly out at its
 // dimmest. The big charts' dot shows it at its brightest, steady, while the line draws.
 // `size` 2: a 2x2 dot, (x0-1..x0, y0..y0+1), on the big charts' 2-pixel line.
 static const float DOT_WHITE = 0.2f;  // how far the dot is lifted toward white at its brightest
 static void pulseDot(int x0, int y0, const StockQuote& q, float s, int size = 1) {
-  float phase = floorf(fmodf(max(0.0f, s) / TREND_PULSE_S, 1.0f) * 16) / 16;
+  float phase = fmodf(max(0.0f, s) / TREND_PULSE_S, 1.0f);  // (continuous: redrawn about 30 times a second)
   float k = 0.5f + 0.5f * cosf(2 * PI * phase);  // 1 = brightest
   bool up = q.change > 0, down = q.change < 0;
   float pure[3] = {up ? 0.0f : down ? 255.0f : 230.0f, up ? 255.0f : down ? 0.0f : 230.0f, up ? 0.0f : down ? 0.0f : 230.0f};
   if (q.extendedOpen) { pure[0] = 0; pure[1] = 70; pure[2] = 255; }
   float level = 0.12f + 0.88f * k, white = DOT_WHITE * k;  // (lifted a little toward white at its brightest)
-  uint16_t c = rgb((pure[0] + (255 - pure[0]) * white) * level, (pure[1] + (255 - pure[1]) * white) * level,
-                   (pure[2] + (255 - pure[2]) * white) * level);
+  float o[3];
+  for (int i = 0; i < 3; i++) o[i] = (pure[i] + (255 - pure[i]) * white) * level;
   for (int dy = 0; dy < size; dy++)
-    for (int dx = 0; dx < size; dx++) pixel(x0 - dx, y0 + dy, c);
+    for (int dx = 0; dx < size; dx++) pixel(x0 - dx, y0 + dy, ditherRGB(o[0], o[1], o[2], x0 - dx, y0 + dy));
 }
 
 // A chart's line from column x-1 (at row y0, already drawn in c0) to column x (row y1, in c1),
@@ -374,7 +388,7 @@ static TrendChange trendChange(const StockQuote& q) {
   return r;
 }
 
-static void drawTrendChart(const StockQuote& q, float trendT, int top, int bottom, bool closeDraws = false);
+static void drawTrendChart(const StockQuote& q, float trendT, int top, int bottom);
 
 static void drawIndexTrend(const StockQuote& q, float swap, int nameOffset, float trendT) {
   clear();
@@ -412,10 +426,8 @@ static void drawIndexTrend(const StockQuote& q, float swap, int nameOffset, floa
 
 // A chart of the session from `top` to `bottom`, edge to edge, that draws itself `trendT`
 // seconds after its screen started sliding in (-1 = drawn and still): see the "Indices trend"
-// notes above. Used by Indices trend and by stocks laid out side by side. `closeDraws`: the
-// previous close's line draws itself across along with the chart (the stocks' full-width
-// sparkline), rather than being there from the start.
-static void drawTrendChart(const StockQuote& q, float trendT, int TREND_TOP, int TREND_BOTTOM, bool closeDraws) {
+// notes above. Used by Indices trend and by stocks laid out side by side.
+static void drawTrendChart(const StockQuote& q, float trendT, int TREND_TOP, int TREND_BOTTOM) {
   const int N = PANEL_W;  // the chart runs to the panel's edges
   float prevClose = q.price - q.change;
   float lo = prevClose, hi = prevClose;
@@ -425,8 +437,8 @@ static void drawTrendChart(const StockQuote& q, float trendT, int TREND_TOP, int
   auto yOf = [&](float v) { return lowY - (int)lroundf((v - lo) / (hi - lo) * (lowY - TREND_TOP)); };
 
   // Yesterday's close: a dim, solid gray line across. It shows through the fill (added onto
-  // it, below), under the line. With `closeDraws` it's revealed along with the chart (closeTo,
-  // set from `drawn` below), its leading pixel fading in as the line's column does.
+  // it, below), under the line. It draws itself across along with the chart (closeTo, set
+  // from `drawn` below), its leading pixel fading in as the line's column does.
   int baseY = yOf(prevClose);
   const int CLOSE_GRAY = 40;
   float closeTo = N;
@@ -434,7 +446,6 @@ static void drawTrendChart(const StockQuote& q, float trendT, int TREND_TOP, int
   auto drawClose = [&]() {
     for (int x = 0; x < PANEL_W; x++) { int g = baseGray(x); if (g) pixel(x, baseY, rgb(g, g, g)); }
   };
-  if (!closeDraws) drawClose();
   auto overFill = [&](uint16_t c, int x) {  // the close's gray added onto a fill pixel
     float o[3];
     unpack565(c, o);
@@ -467,7 +478,8 @@ static void drawTrendChart(const StockQuote& q, float trendT, int TREND_TOP, int
   float dt = trendT < 0 ? -1 : trendT - TREND_DELAY_S;
   float u = trendT < 0 ? 1 : constrain(dt / trendDrawS, 0.0f, 1.0f);
   float drawn = u >= 1 ? N : along(u) * N;
-  if (closeDraws) { closeTo = drawn; drawClose(); }
+  closeTo = drawn;
+  drawClose();
   // While nothing's live the chart turns blue (blue = closed, like the small sparkline), with
   // a dim blue fill, and nothing flashes. Pre-market and after-hours columns (with the setting
   // on) fade from the day's color into blue (chartColor).
@@ -607,7 +619,7 @@ static void drawStockSide(const StockQuote& q, float swap, int nameOffset, float
   }
   rollSign(1);
 
-  if (q.hasSpark) drawTrendChart(q, trendT, SIDE_CHART_TOP, PANEL_H - 1, true);
+  if (q.hasSpark) drawTrendChart(q, trendT, SIDE_CHART_TOP, PANEL_H - 1);
 }
 
 static Font sideLabelFont(const StockQuote& q) { return stockSideStyle(q) ? sideRow(q).lf : labelFont(); }
