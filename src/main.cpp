@@ -23,12 +23,14 @@
 #include "globe.h"
 #include "worldtime.h"
 #include "preview.h"
+#include "flight.h"
 
 static const char* SETUP_AP = "Ticker-Setup";
 static const char* MOVERS_KEY = "#movers";    // the biggest movers tape
 static const char* MARKETS_KEY = "#markets";  // the world markets screen ('#' is never in a symbol)
 static const char* WORLDTIME_KEY = "#worldtime";  // the world time screen
 static const char* CLOCK_KEY = "#clock";      // the clock screen
+static const char* FLIGHT_KEY = "#flight";    // the flight tracker (while a flight is tracked: flight.h)
 static const char* WEATHER_KEY = "#weather";        // weather now (always, when weather is on)
 static const char* WEATHER_HOURS_KEY = "#wx-hours";  // optional: the next hours
 static const char* WEATHER_DAYS_KEY = "#wx-days";    // optional: the next three days
@@ -89,6 +91,10 @@ static String changeSwapKey;
 // The globe (World markets, style Globe): seconds since it appeared. 0 while another card
 // shows, so a globe scrolling in shows its first frame.
 static float globeT = 0;
+// The flight tracker: seconds since its screen arrived (0 while it slides in: the route then
+// draws itself in, as the charts do). Set from the turn's start, so it draws in again each turn.
+static float flightT = 0;
+static bool previewing = false;  // drawing for the settings page (previewFrame)
 // When the globe's clock started (its first stop), and whether that's been set for the
 // globe now showing. Kept apart from phaseStart so that, as the only screen, it keeps
 // turning smoothly when its turn restarts, and so it carries on while scrolling out.
@@ -284,6 +290,8 @@ static std::vector<Card> buildCards() {
       if (settings.moversEnabled && !onlyLive && movers.ok) list.push_back({false, MOVERS_KEY});
     } else if (kind == "markets") {
       if (!onlyLive && showMarketsScreen()) list.push_back({false, MARKETS_KEY});
+    } else if (kind == "flight") {
+      if (!onlyLive && clockSet && flightShown(flight)) list.push_back({false, FLIGHT_KEY});
     } else if (kind == "worldtime") {
       if (settings.worldTimeEnabled && !onlyLive && clockSet && !settings.worldZones.empty()) list.push_back({false, WORLDTIME_KEY});
     } else if (kind == "stocks") {
@@ -343,6 +351,27 @@ static void renderCard(const Card& c, Canvas* slide) {
       drawWorldTime(zones);
     }
     drawn = true;
+  } else if (c.key == FLIGHT_KEY) {
+    lockData();
+    FlightInfo f = flight;
+    GlobeLook l;
+    l.land = settings.globeLand;
+    l.landLevel = settings.globeLandLevel;
+    l.sea = settings.globeSea;
+    l.seaLevel = settings.globeSeaLevel;
+    l.outline = settings.globeOutline;
+    unlockData();
+    if (!flightShown(f) && previewing) {  // the settings page's preview, with no flight tracked: an example
+      time_t now = time(nullptr);
+      f.phase = FlightPhase::EnRoute;
+      f.label = "B6 515"; f.from = "JFK"; f.to = "SJC";
+      f.fromLat = 40.64f; f.fromLon = -73.78f; f.toLat = 37.36f; f.toLon = -121.93f;
+      f.depUtc = now - 3 * 3600; f.arrUtc = now + 108 * 60; f.departed = true;
+    }
+    if (flightShown(f)) {
+      drawFlight(flightT, f, l);
+      drawn = true;
+    }
   } else if (c.key == WEATHER_KEY || c.key == WEATHER_HOURS_KEY || c.key == WEATHER_DAYS_KEY) {
     lockData();
     WeatherData w = weather;
@@ -427,6 +456,9 @@ static void previewFrame(int i, Canvas* into) {
   clockAnimT = t < HOLIDAY_ANIM_MS / 1000.0f ? max(0.0f, t) : -1;
   moversOffset = max(0.0f, t) * speed;
   globeT = t;
+  float keepFlight = flightT;
+  flightT = max(0.0f, t);
+  previewing = true;
   globeLeaving = job.leaving >= 0 ? job.leaving + i * job.dt : -1;
   changeSwap = 0;
   nameOffset = 0;
@@ -456,6 +488,8 @@ static void previewFrame(int i, Canvas* into) {
   if (job.key == MOVERS_KEY) previewLap = moversLap;
   copyLook(settings, saved);
   unlockData();
+  flightT = keepFlight;
+  previewing = false;
 
   clockAnimT = keepClock; moversOffset = keepMovers; globeT = keepGlobe; globeLeaving = keepLeaving;
   changeSwap = keepSwap; nameOffset = keepName; changeSwapKey = keepSwapKey; trendT = keepTrend; trendDrawS = keepDraw; trendKey = keepTrendKey; moversLap = keepLap; cel.on = keepCel;
@@ -660,6 +694,7 @@ void setup() {
 
   dataInit();
   loadSettings();
+  flightLoad();  // the tracked flight, if any (its own file: flight.h)
 
   if (!displayBegin()) Serial.println("[display] init failed — check panel wiring / pins");
   displaySetBrightness(settings.brightness);
@@ -774,7 +809,7 @@ void loop() {
   static bool drawnAny = false;
   auto drawCurrent = [&]() {
     // The movers tape and the globe are redrawn every frame anyway (they move), so they never roll.
-    if (drawnAny && !blanked && current.same(drawnCard) && current.key != MOVERS_KEY && current.key != MARKETS_KEY && !isGlobeCard(current)) {
+    if (drawnAny && !blanked && current.same(drawnCard) && current.key != MOVERS_KEY && current.key != MARKETS_KEY && current.key != FLIGHT_KEY && !isGlobeCard(current)) {
       renderCard(current, nextSlide);
       presentRoll(curSlide, nextSlide, ROLL_MS);
       std::swap(curSlide, nextSlide);
@@ -929,6 +964,21 @@ void loop() {
         drawnMinute = minute;
       }
 
+      // The flight tracker: its route draws in, shimmers and the globe turns, about 30 frames a second.
+      bool flightMoving = current.key == FLIGHT_KEY && !blanked;
+      if (current.key != FLIGHT_KEY) flightT = 0;
+      if (flightMoving) {
+        static uint32_t lastFlightFrame = 0;
+        if (now - lastFlightFrame >= 33) {
+          lastFlightFrame = now;
+          flightT = (now - phaseStart) / 1000.0f;
+          renderCard(current, curSlide);
+          present(curSlide);
+        }
+        drawnVersion = version;
+        drawnMinute = minute;
+      }
+
       // Stocks and games with full names on: the symbol runs across to the name and back;
       // stocks with the dollar change on: the change row swaps from the percentage to the
       // dollar change. Both once per turn (see turnAt), which may make the turn longer.
@@ -1015,6 +1065,8 @@ void loop() {
       }
       // The globe stays until the end of its last stop (Asia), at least the usual hold, then
       // slides out as it starts turning back to the first.
+      // The flight stays at least 10 seconds: long enough for its arrival time to slide over to the time left and back.
+      if (current.key == FLIGHT_KEY) holdFor = max<uint32_t>(holdFor, 10000);
       if (globeOn) {
         float before = (int32_t)(phaseStart - globeStart) / 1000.0f;  // its clock when this turn began
         float leave = globeLeaveSeconds(before + holdFor / 1000.0f, globeLook(current));
@@ -1043,7 +1095,7 @@ void loop() {
         }
       }
       bool nameMoving = (lap > 0 && nameOffset > 0 && nameOffset < lap) || (trendCard && trendT < TREND_DELAY_S + trendDrawS + TREND_TRAIL_S);
-      delay(tapeMoving || globeMoving || nameMoving ? 2 : 20);  // moving things need smooth frames
+      delay(tapeMoving || globeMoving || flightMoving || nameMoving ? 2 : 20);  // moving things need smooth frames
       break;
     }
 

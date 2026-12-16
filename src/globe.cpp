@@ -5,6 +5,7 @@
 #include "display.h"
 #include "markets.h"
 #include "landmask.h"
+#include "flight.h"
 
 // ---------- look ----------
 static const int GLOBE_COLS = 33;      // the globe is drawn in columns 0-32; the list starts at 36
@@ -286,13 +287,11 @@ void globeColumns(int from, int to, int shift) {
   colShift = shift;
 }
 
-// centreZoom: where the centre sits, as for that zoom (normally the same as `zoom`).
-static void drawGlobeBody(float lonDeg, float tiltDeg, float zoom, float centreZoom, const float* sun, const GlobeLook& look) {
+// The globe at radius R (pixels) with its centre at (cx, cy), facing lonDeg, tilted to tiltDeg.
+static void drawGlobeDisc(float lonDeg, float tiltDeg, float R, float cx, float cy, const float* sun, const GlobeLook& look) {
   float land[3], sea[3];
   level(look.land, look.landLevel, land);
   level(look.sea, look.seaLevel, sea);
-  float R = NEAR_R + (FAR_R - NEAR_R) * zoom;
-  float cx = NEAR_X + (FAR_X - NEAR_X) * centreZoom, cy = NEAR_Y + (FAR_Y - NEAR_Y) * centreZoom;
   float cT = cosf(tiltDeg * DEG_TO_RAD), sT = sinf(tiltDeg * DEG_TO_RAD);
   float cL = cosf(lonDeg * DEG_TO_RAD), sL = sinf(lonDeg * DEG_TO_RAD);
   float invR = 1 / R;
@@ -337,6 +336,13 @@ static void drawGlobeBody(float lonDeg, float tiltDeg, float zoom, float centreZ
       if (r || gg || b) pixel(px + colShift, py, rgb(r, gg, b));
     }
   }
+}
+
+// centreZoom: where the centre sits, as for that zoom (normally the same as `zoom`).
+static void drawGlobeBody(float lonDeg, float tiltDeg, float zoom, float centreZoom, const float* sun, const GlobeLook& look) {
+  float R = NEAR_R + (FAR_R - NEAR_R) * zoom;
+  float cx = NEAR_X + (FAR_X - NEAR_X) * centreZoom, cy = NEAR_Y + (FAR_Y - NEAR_Y) * centreZoom;
+  drawGlobeDisc(lonDeg, tiltDeg, R, cx, cy, sun, look);
 }
 
 // Brightness of an open exchange's dot while it pulses: full, down to 10%, and back.
@@ -496,4 +502,274 @@ void drawGlobeLeaving(float t, float s, const GlobeLook& look) {
   float centreZoom = globeAt(t, st, n).zoom;
   g.stop = -1;
   drawState(g, centreZoom, st, look);
+}
+
+// ---------- the flight tracker (see globe.h) ----------
+
+// The charts' ease, cubic-bezier(0.25, 0.1, 0.25, 1), and its inverse (when it reaches y).
+static float bz(float s, float p1, float p2) { float r = 1 - s; return 3 * r * r * s * p1 + 3 * r * s * s * p2 + s * s * s; }
+static float chartEase(float t) {
+  if (t <= 0) return 0;
+  if (t >= 1) return 1;
+  float lo = 0, hi = 1;
+  for (int i = 0; i < 18; i++) { float m = (lo + hi) / 2; if (bz(m, .25f, .25f) < t) lo = m; else hi = m; }
+  return bz(lo, .1f, 1);
+}
+static float chartWhen(float y) {
+  if (y <= 0) return 0;
+  if (y >= 1) return 1;
+  float lo = 0, hi = 1;
+  for (int i = 0; i < 18; i++) { float m = (lo + hi) / 2; if (bz(m, .1f, 1) < y) lo = m; else hi = m; }
+  return bz(lo, .25f, .25f);
+}
+static const float D2R_F = 0.017453293f;
+static float smoother(float x) { x = constrain(x, 0.0f, 1.0f); return x * x * x * (x * (x * 6 - 15) + 10); }
+
+static const float F_DRAW_AT = 0.375f, F_DRAW_S = 1.75f;  // the route draws itself in, like the charts
+static const float F_BAR_S = F_DRAW_S * 1.5f;  // the progress bar fills more slowly
+static const float F_LAND_DIM = 0.55f;  // the land at this share of its usual brightness
+static const float F_TRAIL = 0.8f, F_EVERY = 3.5f, F_FIRST_GAP = 1.2f;  // the shimmer on the flown part
+static const float F_BOW = 0.108f;     // every route bows at least this share of its length, northward
+static const float F_MID_X = 16, F_MID_Y = 15.5f;  // the route is centred here, in the globe's columns
+static const float F_SPIN_PX = 0.68f;  // the land drifts left this fast (World time's speed at a stop)
+static const float F_SPIN_MID = 4.0f;  // seconds in, the globe faces the route's middle
+static const int F_X = 35;             // the text column
+static const float F_SWAP_AT = 3.2f, F_SWAP_BACK = 6.0f, F_SWAP_S = 0.6f, F_SWAP_EVERY = 7.0f;
+
+static void unitVec(float lat, float lon, float v[3]) {
+  float la = lat * D2R_F, lo = lon * D2R_F;
+  v[0] = cosf(la) * sinf(lo); v[1] = sinf(la); v[2] = cosf(la) * cosf(lo);
+}
+static void slerpVec(const float a[3], const float b[3], float d, float t, float out[3]) {
+  if (d < 1e-5f) { for (int k = 0; k < 3; k++) out[k] = a[k]; return; }
+  float s1 = sinf((1 - t) * d) / sinf(d), s2 = sinf(t * d) / sinf(d);
+  for (int k = 0; k < 3; k++) out[k] = s1 * a[k] + s2 * b[k];
+}
+
+// How the route sits on the screen, worked out once per flight.
+struct Route {
+  float fromLat = NAN, fromLon = NAN, toLat = NAN, toLon = NAN;  // (what it was worked out for)
+  float a[3], b[3], d;     // the two airports as unit vectors, and the angle between them
+  float lon, tilt;         // what the globe faces: the route's middle
+  float R, cx, cy;         // its radius and centre (pixels)
+  float nx, ny, extra;     // the added bow: its direction and its size at the middle (pixels)
+  float rate;              // the spin, degrees per second
+};
+
+// A point `f` of the way along (0 = origin, 1 = destination), with the globe turned `spin`
+// degrees: where it is on the panel, and whether it's on the side facing us.
+static bool routePoint(const Route& r, float f, float spin, float& x, float& y) {
+  float v[3];
+  slerpVec(r.a, r.b, r.d, f, v);
+  float L = (r.lon + spin) * D2R_F, cL = cosf(L), sL = sinf(L);
+  float cT = cosf(r.tilt * D2R_F), sT = sinf(r.tilt * D2R_F);
+  float X = v[0] * cL - v[2] * sL, Z = v[2] * cL + v[0] * sL;
+  float ny = v[1] * cT - Z * sT, z = v[1] * sT + Z * cT;
+  float k = r.extra * 4 * f * (1 - f);
+  x = r.cx + X * r.R + r.nx * k;
+  y = r.cy - ny * r.R + r.ny * k;
+  return z > 0.02f;
+}
+
+static void planRoute(Route& r, const FlightInfo& f) {
+  r.fromLat = f.fromLat; r.fromLon = f.fromLon; r.toLat = f.toLat; r.toLon = f.toLon;
+  unitVec(f.fromLat, f.fromLon, r.a);
+  unitVec(f.toLat, f.toLon, r.b);
+  r.d = acosf(constrain(r.a[0] * r.b[0] + r.a[1] * r.b[1] + r.a[2] * r.b[2], -1.0f, 1.0f));
+  float m[3];
+  slerpVec(r.a, r.b, r.d, 0.5f, m);
+  r.lon = atan2f(m[0], m[2]) * R2D;
+  r.tilt = constrain(asinf(constrain(m[1], -1.0f, 1.0f)) * R2D, TILT_MIN, TILT_MAX);
+  // Zoomed so the route's chord is about 24 pixels, whatever its length.
+  r.R = constrain(12 / max(0.01f, sinf(r.d / 2)), 13.0f, 160.0f);
+  r.cx = F_MID_X; r.cy = F_MID_Y;
+  r.nx = 0; r.ny = -1; r.extra = 0;
+  float x0, y0, x1, y1, xm, ym;
+  routePoint(r, 0, 0, x0, y0);
+  routePoint(r, 1, 0, x1, y1);
+  routePoint(r, 0.5f, 0, xm, ym);
+  float ch = max(0.01f, hypotf(x1 - x0, y1 - y0));
+  float nx = -(y1 - y0) / ch, ny = (x1 - x0) / ch;  // the chord's normal...
+  if (ny > 0) { nx = -nx; ny = -ny; }                // ...pointing up (north, roughly)
+  float natural = (xm - (x0 + x1) / 2) * nx + (ym - (y0 + y1) / 2) * ny;
+  r.nx = nx; r.ny = ny; r.extra = max(0.0f, F_BOW * ch - natural);
+  // Centre what's drawn in the globe's columns.
+  float minX = 1e9f, maxX = -1e9f, minY = 1e9f, maxY = -1e9f;
+  for (int i = 0; i <= 40; i++) {
+    float x, y;
+    routePoint(r, i / 40.0f, 0, x, y);
+    minX = min(minX, x); maxX = max(maxX, x); minY = min(minY, y); maxY = max(maxY, y);
+  }
+  r.cx += F_MID_X - (minX + maxX) / 2;
+  r.cy += F_MID_Y - (minY + maxY) / 2;
+  r.rate = F_SPIN_PX / (r.R * cosf(r.tilt * D2R_F)) * R2D;
+}
+
+// How bright the shimmer is at `f` along the flown part (0 = plain amber, 1 = the hot color):
+// a band that runs with the draw-in, then sweeps from the origin to the plane every F_EVERY
+// seconds on the same ease, each pixel fading back over F_TRAIL.
+static float heatAt(float f, float prog, float t) {
+  float h = 0;
+  float tf = F_DRAW_AT + chartWhen(f) * F_DRAW_S;
+  if (t >= tf) h = max(h, 1 - smoother((t - tf) / F_TRAIL));
+  float start = F_DRAW_AT + F_DRAW_S + F_FIRST_GAP;
+  if (t >= start && prog > 0) {
+    int k = (int)floorf((t - start) / F_EVERY);
+    for (int c = k; c >= k - 1 && c >= 0; c--) {
+      tf = start + c * F_EVERY + chartWhen(min(1.0f, f / prog)) * F_DRAW_S;
+      if (t >= tf) h = max(h, 1 - smoother((t - tf) / F_TRAIL));
+    }
+  }
+  return h;
+}
+
+// The plane's color (and the progress bar's tip): deep orange (k = 0) to white-hot (k = 1).
+static uint16_t hotPulse(float k) { return rgb(255, 80 + 150 * k, 200 * k); }
+// Its pulse, `since` seconds after it starts: white-hot, then every 2 seconds down to orange and back.
+static float hotPulseK(float since) { return since < 0 ? 1 : 0.5f + 0.5f * cosf(TWO_PI * since / 2.0f); }
+
+static void darkRing(int x, int y) {
+  static const int RING[4][2] = {{1, 0}, {-1, 0}, {0, 1}, {0, -1}};
+  for (auto& o : RING) {
+    int px = x + o[0], py = y + o[1];
+    if (px >= 0 && px < GLOBE_COLS && py >= 0 && py < PANEL_H) pixel(px, py, mix(getPixel(px, py), 0, 0.85f));
+  }
+}
+
+static String clockText(time_t t) {  // "4:52 PM", in the ticker's time zone
+  struct tm tm;
+  localtime_r(&t, &tm);
+  int h = tm.tm_hour % 12;
+  char buf[12];
+  snprintf(buf, sizeof(buf), "%d:%02d %s", h ? h : 12, tm.tm_min, tm.tm_hour < 12 ? "AM" : "PM");
+  return buf;
+}
+static String leftText(long s) {  // "1H 48M", "48M"
+  long m = max(0L, (s + 59) / 60);
+  char buf[12];
+  if (m >= 60) snprintf(buf, sizeof(buf), "%ldH %02ldM", m / 60, m % 60);
+  else snprintf(buf, sizeof(buf), "%ldM", m);
+  return buf;
+}
+
+void drawFlight(float t, const FlightInfo& f, const GlobeLook& look) {
+  uint32_t t0 = micros();
+  clear();
+  time_t now = time(nullptr);
+  bool known = now >= 1700000000;
+  static Route r;
+  if (r.fromLat != f.fromLat || r.fromLon != f.fromLon || r.toLat != f.toLat || r.toLon != f.toLon) planRoute(r, f);
+
+  float spin = (t - F_SPIN_MID) * r.rate;
+  float sun[3];
+  if (known) sunVector(now, sun);
+  // The land a little dimmer than on the other globes (F_LAND_DIM), so the route and the plane
+  // stand out against it.
+  GlobeLook dim = look;
+  dim.landLevel = (uint8_t)lroundf(look.landLevel * F_LAND_DIM);
+  drawGlobeDisc(r.lon + spin, r.tilt, r.R, r.cx, r.cy, known ? sun : nullptr, dim);
+
+  bool landed = f.phase == FlightPhase::Landed, cancelled = f.phase == FlightPhase::Cancelled;
+  float prog = flightProgress(f, now);
+  float drawn = chartEase((t - F_DRAW_AT) / F_DRAW_S);
+
+  // The route: the flown part amber (with its shimmer), the rest a dim amber, hidden behind
+  // the globe. Each pixel takes the brightest point that falls in it.
+  if (colShift == 0) {
+    static const int N = 200;
+    static uint8_t heat[GLOBE_COLS * PANEL_H];  // 0 none, 1 dim, 2+ flown (2 + shimmer * 100)
+    memset(heat, 0, sizeof(heat));
+    for (int i = 0; i <= N; i++) {
+      float fr = i / (float)N;
+      if (drawn <= 0 || fr > drawn) break;
+      float x, y;
+      if (!routePoint(r, fr, spin, x, y)) continue;
+      int px = (int)floorf(x), py = (int)floorf(y);
+      if (px < 0 || px >= GLOBE_COLS || py < 0 || py >= PANEL_H) continue;
+      uint8_t v = fr <= prog && !cancelled ? 2 + (uint8_t)lroundf(heatAt(fr, prog, t) * 100) : 1;
+      uint8_t& cell = heat[py * GLOBE_COLS + px];
+      if (v > cell) cell = v;
+    }
+    for (int py = 0; py < PANEL_H; py++)
+      for (int px = 0; px < GLOBE_COLS; px++) {
+        uint8_t v = heat[py * GLOBE_COLS + px];
+        if (!v) continue;
+        if (v == 1) { pixel(px, py, rgb(110, 62, 0)); continue; }
+        float h = (v - 2) / 100.0f;
+        pixel(px, py, rgb(255, 170 + (int)(45 * h), (int)(130 * h)));
+      }
+
+    // The airports: the origin a gray dot, the destination green (once the line reaches it),
+    // each with a dark ring so it shows on land and sea.
+    float x, y;
+    if (t > F_DRAW_AT && routePoint(r, 0, spin, x, y)) {
+      int px = (int)floorf(x), py = (int)floorf(y);
+      darkRing(px, py);
+      pixel(px, py, rgb(150, 150, 150));
+    }
+    if (drawn >= 1 && routePoint(r, 1, spin, x, y)) {
+      int px = (int)floorf(x), py = (int)floorf(y);
+      darkRing(px, py);
+      pixel(px, py, rgb(0, 220, 0));
+    }
+    // The plane, once the line reaches it: a single pixel, white-hot while the line draws, then
+    // pulsing every 2 seconds between a deep orange (redder than the route's amber) and
+    // white-hot. It never dims, so it never gets lost on the dim route ahead of it.
+    if (!landed && !cancelled && drawn >= prog && t > F_DRAW_AT && routePoint(r, prog, spin, x, y)) {
+      int px = (int)floorf(x), py = (int)floorf(y);
+      float since = t - (F_DRAW_AT + F_DRAW_S);
+      float k = hotPulseK(since);
+      if (px >= 0 && px < GLOBE_COLS && py >= 0 && py < PANEL_H) pixel(px, py, hotPulse(k));
+    }
+  }
+
+  // The text column (there as it slides in): flight, route, arrival (sliding to the time left
+  // and back), progress bar.
+  auto ink = [](uint8_t r8, uint8_t g8, uint8_t b8) { return rgb(r8, g8, b8); };
+  text(F_X, 3, f.label, ink(150, 150, 150), Font::Tiny);
+  text(F_X, 11, f.from, ink(255, 255, 255), Font::Tiny);
+  int ax = F_X + textWidth(f.from, Font::Tiny) + 2;
+  uint16_t chev = ink(210, 210, 210);
+  pixel(ax, 12, chev); pixel(ax + 1, 13, chev); pixel(ax, 14, chev);
+  text(ax + 4, 11, f.to, ink(255, 255, 255), Font::Tiny);
+
+  String first, second;
+  uint16_t c;
+  bool late = f.delayMin >= 15;
+  if (cancelled) { first = "CANCELED"; c = ink(255, 0, 0); }
+  else if (f.phase == FlightPhase::Diverted) { first = "DIVERTED"; c = ink(255, 170, 0); }
+  else if (landed) { first = "LANDED"; second = known ? clockText(f.arrUtc) : ""; c = ink(255, 255, 255); }
+  else {
+    first = known ? clockText(f.arrUtc) : "--:--";
+    if (known) second = leftText((long)(f.arrUtc - now));
+    c = late ? ink(255, 170, 0) : ink(0, 255, 0);
+  }
+  if (second.isEmpty()) text(F_X, 19, first, c, Font::Tiny);
+  else {
+    const int gap = 8;
+    float p = t - F_SWAP_AT;
+    float local = p < 0 ? p : fmodf(p, F_SWAP_EVERY);
+    float u = chartEase(local / F_SWAP_S) - chartEase((local - (F_SWAP_BACK - F_SWAP_AT)) / F_SWAP_S);
+    int w = textWidth(first, Font::Tiny) + gap;
+    int off = (int)lroundf(u * w);
+    textClipped(F_X - off, 19, first, c, Font::Tiny, F_X, PANEL_W);
+    textClipped(F_X - off + w, 19, second, c, Font::Tiny, F_X, PANEL_W);
+  }
+
+  // The progress bar: 28 x 1, filling to how far it has flown on the route's ease, taking half
+  // as long again (F_BAR_S), stretched to end where the flight is (so it glides to a stop there
+  // rather than stopping short partway through the sweep).
+  float barDrawn = chartEase((t - F_DRAW_AT) / F_BAR_S);
+  float fill = 28 * (landed ? 1 : prog) * barDrawn;
+  uint8_t br = landed ? 0 : 255, bg = landed ? 255 : 170;
+  for (int i = 0; i < 28; i++) {
+    float k = constrain(fill - i, 0.0f, 1.0f);
+    pixel(F_X + i, 28, ink(40 + (br - 40) * k, 40 + (bg - 40) * k, 40 * (1 - k)));
+  }
+  // Its tip, like the plane: white-hot while the bar fills, then pulsing (not once it has landed).
+  if (!landed && !cancelled && t > F_DRAW_AT) {
+    int tip = constrain((int)ceilf(fill) - 1, 0, 27);
+    pixel(F_X + tip, 28, hotPulse(hotPulseK(t - (F_DRAW_AT + F_BAR_S))));
+  }
+  globeDrawMs = (micros() - t0) / 1000.0f;
 }

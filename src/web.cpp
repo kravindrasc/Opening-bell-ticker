@@ -10,6 +10,9 @@
 //   POST /api/restart      reboot
 //   POST /api/wifi-reset   forget WiFi and reboot into setup mode
 //   POST /api/update-check  check GitHub for a newer release now (installs it if found)
+//   GET  /api/flight       the flight tracker: the tracked flight and how it's going (never the key)
+//   POST /api/flight       {"key": "..."} to set the Aviationstack key ("-" forgets it),
+//                          {"number": "B6515"} to track a flight ("" stops)
 //   POST /update           firmware upload (.bin) — over-the-air update from the browser
 #include "markets.h"
 #include "weather.h"
@@ -26,6 +29,7 @@
 #include "display.h"
 #include "diag.h"
 #include "http_util.h"
+#include "flight.h"
 #include <WebServer.h>
 #include <esp_system.h>
 #include <esp_core_dump.h>
@@ -100,6 +104,35 @@ static const char* resetReasonText() {
     case ESP_RST_EXT: return "reset button";
     default: return "unknown";
   }
+}
+
+// The flight tracker, for the settings page (never the key: only whether there is one).
+static void handleFlight() {
+  JsonDocument doc;
+  doc["hasKey"] = flightHasKey();
+  lockData();
+  FlightInfo f = flight;
+  unlockData();
+  static const char* const PHASES[] = {"none", "looking", "scheduled", "enroute", "landed", "cancelled", "diverted"};
+  doc["number"] = f.number;
+  doc["phase"] = PHASES[(int)f.phase];
+  doc["label"] = f.label;
+  doc["from"] = f.from;
+  doc["to"] = f.to;
+  doc["dep"] = (long long)f.depUtc;
+  doc["arr"] = (long long)f.arrUtc;
+  doc["departed"] = f.departed;
+  doc["delayMin"] = f.delayMin;
+  doc["message"] = f.message;
+  doc["checked"] = (long long)f.checkedAt;
+  doc["next"] = (long long)f.nextCheckAt;
+  doc["calls"] = f.calls;
+  doc["shown"] = flightShown(f);
+  doc["progress"] = flightProgress(f, time(nullptr));
+  String out;
+  serializeJson(doc, out);
+  server.sendHeader("Cache-Control", "no-cache");
+  server.send(200, "application/json", out);
 }
 
 static void handleStatus() {
@@ -378,6 +411,18 @@ void webBegin() {
     serializeJson(doc, out);
     server.sendHeader("Cache-Control", "no-cache");  // (it can change with an update)
     server.send(200, "application/json", out);
+  });
+  server.on("/api/flight", HTTP_GET, handleFlight);
+  server.on("/api/flight", HTTP_POST, [] {
+    JsonDocument in;
+    if (deserializeJson(in, server.arg("plain"))) { server.send(400, "application/json", "{\"error\":\"bad json\"}"); return; }
+    if (in["key"].is<const char*>()) {
+      String k = in["key"].as<String>();
+      k.trim();
+      flightSetKey(k == "-" ? "" : k);
+    }
+    if (in["number"].is<const char*>()) flightTrack(in["number"].as<String>());
+    handleFlight();
   });
   server.on("/api/update-check", HTTP_POST, [] {
     otaRequestCheck();

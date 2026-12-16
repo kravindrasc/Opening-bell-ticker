@@ -103,6 +103,8 @@ void settingsToJson(const Settings& s, JsonDocument& doc) {
   doc["celebrate"] = s.celebrate;
   doc["boldText"] = s.boldText;
   doc["focusLive"] = s.focusLive;
+  doc["gamesBefore"] = s.gamesBefore;
+  doc["gamesAfter"] = s.gamesAfter;
   doc["nightEnabled"] = s.nightEnabled;
   doc["nightStart"] = s.nightStart;
   doc["nightEnd"] = s.nightEnd;
@@ -234,6 +236,8 @@ bool settingsFromJson(Settings& s, JsonVariantConst in) {
   if (in["scrollEnabled"].is<bool>()) s.scrollEnabled = in["scrollEnabled"];
   if (in["scrollSpeed"].is<int>()) s.scrollSpeed = constrain(in["scrollSpeed"].as<int>(), 10, 200);
   if (in["focusLive"].is<bool>()) s.focusLive = in["focusLive"];
+  if (in["gamesBefore"].is<int>()) s.gamesBefore = constrain(in["gamesBefore"].as<int>(), 12, 72);
+  if (in["gamesAfter"].is<int>()) s.gamesAfter = constrain(in["gamesAfter"].as<int>(), 12, 72);
   if (in["celebrate"].is<bool>()) s.celebrate = in["celebrate"];
   if (in["boldText"].is<int>()) s.boldText = constrain(in["boldText"].as<int>(), 0, 2);
   if (in["nightEnabled"].is<bool>()) s.nightEnabled = in["nightEnabled"];

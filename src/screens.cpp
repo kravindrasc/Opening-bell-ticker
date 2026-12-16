@@ -236,13 +236,18 @@ static void chartColor(const StockQuote& q, float ext, float* o) {
 // (light gray if unchanged), blue during pre-market and after-hours trading; nearly out at its
 // dimmest. The big charts' dot shows it at its brightest, steady, while the line draws.
 // `size` 2: a 2x2 dot, (x0-1..x0, y0..y0+1), on the big charts' 2-pixel line.
+// `blue` (0-1): how far into blue it is, to match the line under it where after-hours fades in
+// (the big charts, as the line draws through the day into after-hours); -1 = blue whenever
+// pre-market or after-hours is trading.
 static const float DOT_WHITE = 0.2f;  // how far the dot is lifted toward white at its brightest
-static void pulseDot(int x0, int y0, const StockQuote& q, float s, int size = 1) {
+static void pulseDot(int x0, int y0, const StockQuote& q, float s, int size = 1, float blue = -1) {
   float phase = fmodf(max(0.0f, s) / TREND_PULSE_S, 1.0f);  // (continuous: redrawn about 30 times a second)
   float k = 0.5f + 0.5f * cosf(2 * PI * phase);  // 1 = brightest
   bool up = q.change > 0, down = q.change < 0;
   float pure[3] = {up ? 0.0f : down ? 255.0f : 230.0f, up ? 255.0f : down ? 0.0f : 230.0f, up ? 0.0f : down ? 0.0f : 230.0f};
-  if (q.extendedOpen) { pure[0] = 0; pure[1] = 70; pure[2] = 255; }
+  float b = blue >= 0 ? constrain(blue, 0.0f, 1.0f) : q.extendedOpen ? 1 : 0;
+  static const float BLUE[3] = {0, 70, 255};
+  for (int i = 0; i < 3; i++) pure[i] += (BLUE[i] - pure[i]) * b;
   float level = 0.12f + 0.88f * k, white = DOT_WHITE * k;  // (lifted a little toward white at its brightest)
   float o[3];
   for (int i = 0; i < 3; i++) o[i] = (pure[i] + (255 - pure[i]) * white) * level;
@@ -550,15 +555,17 @@ static void drawTrendChart(const StockQuote& q, float trendT, int TREND_TOP, int
   // while the stock is trading (the regular session, or pre-market and after-hours with that
   // setting on).
   if (lastX < 0 || !quoteLive(q)) return;
-  pulseDot(lastX, lastY, q, trendT < 0 ? 0 : max(0.0f, dt - trendDrawS), CHART_LINE_PX);
+  // Its color follows the line's at that column: the day's green or red until the line reaches
+  // after-hours, then fading into blue just as the line and fill do.
+  pulseDot(lastX, lastY, q, trendT < 0 ? 0 : max(0.0f, dt - trendDrawS), CHART_LINE_PX, ext[lastX]);
 }
 
 // ---------- stocks with a full-width sparkline ----------
 // Top-left: the name (y=1). Top-right, stacked and right-aligned in the 4x6 number font: the
-// price (y=1) and the change, signed (y=8). The rest (rows 15-31) is a sparkline of the
+// price (y=1) and the change, signed (y=8). The rest (rows 16-31, two rows below the change) is a sparkline of the
 // session, edge to edge, that draws itself like Indices trend's. The change slides over to
 // the dollar change (points for an index) and back when "% and $" is on.
-static const int SIDE_PRICE_Y = 1, SIDE_CHANGE_Y = 8, SIDE_CHART_TOP = 15;
+static const int SIDE_PRICE_Y = 1, SIDE_CHANGE_Y = 8, SIDE_CHART_TOP = 16;
 
 bool stockSideStyle(const StockQuote& q) { return !stockTrendStyle(q) && settings.sparkline && settings.stockLayout == 1; }
 

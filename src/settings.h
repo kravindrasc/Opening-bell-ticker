@@ -29,10 +29,10 @@ struct WorldTimeItem {
 };
 
 // The kinds of screen, in the order the owner chose on the settings page.
-static const char* const SCREEN_KINDS[7] = {"clock", "weather", "stocks", "movers", "markets", "worldtime", "games"};  // default order
+static const char* const SCREEN_KINDS[8] = {"clock", "flight", "weather", "stocks", "movers", "markets", "worldtime", "games"};  // default order
 
 struct Settings {
-  std::vector<String> screenOrder = {"clock", "weather", "stocks", "movers", "markets", "worldtime", "games"};
+  std::vector<String> screenOrder = {"clock", "flight", "weather", "stocks", "movers", "markets", "worldtime", "games"};
   bool stocksEnabled = true;
   bool sparkline = true;         // stock screens: a chart of the session in the top-right corner
   bool changeSwap = false;       // stock screens: the change slides from the percentage to the dollar amount
@@ -85,6 +85,9 @@ struct Settings {
   bool scrollEnabled = true;     // slide to the next item (false = switch instantly)
   uint8_t scrollSpeed = 60;      // pixels per second; 60 = about 1 second per transition
   bool focusLive = true;         // while a watched game is live, only rotate live games
+  // A game shows from gamesBefore hours before it starts until gamesAfter hours after it ends
+  // (12-72 each).
+  uint8_t gamesBefore = 48, gamesAfter = 48;
   bool celebrate = true;
   uint8_t boldText = 0;          // 0 = off, 1 = scores & prices bold, 2 = all large text bold         // jump to a game and flash the score when a watched team scores
 

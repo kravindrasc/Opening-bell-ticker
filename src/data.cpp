@@ -4,17 +4,20 @@
 // Refresh cadence:
 //   stocks  — every 60s while the market is open (or the clock is not set yet), every 30 min otherwise
 //   sports  — today's board every 20s during a live game, 60s if a game starts within 30 min,
-//             else 5 min; the boards for the 2 days either side once an hour. A game shows from
-//             48 hours before it starts until 48 hours after it ends (see SPORTS_WINDOW).
+//             else 5 min; the boards for the days either side once an hour (as many as the
+//             window needs). A game shows from settings.gamesBefore hours before it starts until
+//             settings.gamesAfter hours after it ends (48 each by default, 12-72).
 //   markets — Yahoo trading sessions every 15 min (2 min after a failure)
 //   movers  — Yahoo gainers / losers / most active lists, every 5 min while the NYSE is open (30 when closed)
 //   weather — Open-Meteo every 15 min (2 min after a failure)
+//   flight  — Aviationstack, only as often as the tracked flight needs (see flight.h)
 #include "data.h"
 #include "weather.h"
 #include "ota.h"
 #include "settings.h"
 #include "markets.h"
 #include "movers.h"
+#include "flight.h"
 #include <WiFi.h>
 #include <map>
 #include <algorithm>
@@ -29,8 +32,6 @@ void lockData() { xSemaphoreTakeRecursive(mutex, portMAX_DELAY); }
 void unlockData() { xSemaphoreGiveRecursive(mutex); }
 void requestRefresh() { refreshRequested = true; }
 
-// Games show from 48 hours before they start until 48 hours after they end.
-static const time_t SPORTS_WINDOW = 48 * 3600;
 // ESPN doesn't say when a game ended, so it's estimated from the start: a typical length.
 static time_t typicalLength(Sport s) {
   switch (s) {
@@ -152,6 +153,7 @@ static uint32_t refreshSports() {
   lockData();
   std::vector<TeamItem> teams = settings.teams;
   std::vector<Game> previous = dataStore.games;
+  time_t before = settings.gamesBefore * 3600L, after = settings.gamesAfter * 3600L;
   unlockData();
 
   // One request per league for today's board (live scores), shared by every team in it.
@@ -167,15 +169,19 @@ static uint32_t refreshSports() {
   time_t nowUtc = time(nullptr);
   bool clockSet = nowUtc >= 1700000000;
 
-  // Once an hour, the boards for the 2 days before and after today. ESPN's days are US
-  // Eastern; a fixed UTC-5 is close enough here (the window below does the exact cut).
+  // Once an hour, the boards for the days before and after today that the window reaches
+  // into: back far enough for a game that started its length plus `after` ago (4 hours covers
+  // the longest), forward far enough for one starting in `before`. ESPN's days are US Eastern;
+  // a fixed UTC-5 is close enough here (the window below does the exact cut).
+  int daysBack = (int)((after + 4 * 3600 + 86399) / 86400), daysAhead = (int)((before + 86399) / 86400);
   if (clockSet) {
     for (auto& kv : boardOk) {
       DayBoards& db = dayBoards[kv.first];
       if (db.ok && millis() - db.fetchedMs < 60 * 60 * 1000) continue;
       std::vector<Game> games;
       bool ok = true;
-      for (int d : {-2, -1, 1, 2}) {
+      for (int d = -daysBack; d <= daysAhead; d++) {
+        if (d == 0) continue;  // (today's board is fetched above)
         time_t t = nowUtc - 5 * 3600 + d * 86400;
         struct tm tmv;
         gmtime_r(&t, &tmv);
@@ -188,12 +194,12 @@ static uint32_t refreshSports() {
     }
   }
 
-  // A game shows from 48 hours before it starts until 48 hours after it (probably) ended.
+  // A game shows from `before` hours before it starts until `after` hours after it (probably) ended.
   // Until the clock is set we can't tell, so nothing is left out.
   auto inWindow = [&](const Game& g) {
     if (!clockSet || g.state == "in") return true;
-    if (g.state == "pre") return g.start - nowUtc <= SPORTS_WINDOW;
-    return nowUtc - (g.start + typicalLength(g.sport)) <= SPORTS_WINDOW;
+    if (g.state == "pre") return g.start - nowUtc <= before;
+    return nowUtc - (g.start + typicalLength(g.sport)) <= after;
   };
 
   // Every game a watched team plays in the window, once each. Today's board wins over the
@@ -242,7 +248,7 @@ static uint32_t refreshSports() {
 }
 
 static void dataTask(void*) {
-  uint32_t nextStocks = 0, nextSports = 0, nextMarkets = 0, nextWeather = 0, nextMovers = 0;
+  uint32_t nextStocks = 0, nextSports = 0, nextMarkets = 0, nextWeather = 0, nextMovers = 0, nextFlight = 0;
   String lastWeatherKey;
   for (;;) {
     if (WiFi.status() == WL_CONNECTED) {
@@ -268,6 +274,7 @@ static void dataTask(void*) {
       if (marketsOn && (force || (int32_t)(now - nextMarkets) >= 0)) nextMarkets = millis() + refreshMarketSessions();
       if (moversOn && (force || (int32_t)(now - nextMovers) >= 0)) nextMovers = millis() + refreshMovers();
       if (weatherOn && (force || !nextWeather || (int32_t)(now - nextWeather) >= 0)) nextWeather = millis() + refreshWeather();
+      if ((int32_t)(now - nextFlight) >= 0) nextFlight = millis() + refreshFlight();  // (it keeps its own times)
       otaTick();  // firmware updates from GitHub, every 6 hours
     }
     vTaskDelay(pdMS_TO_TICKS(1000));

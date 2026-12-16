@@ -68,3 +68,11 @@ float globeLeaveSeconds(float minSeconds, const GlobeLook& look);
 // it turns and zooms out as usual, but around a fixed centre, since zooming out also moves
 // it right, which would run against the scroll.
 void drawGlobeLeaving(float t, float s, const GlobeLook& look);
+
+// The flight tracker's screen (flight.h), on the same globe: zoomed and turned to the flight's
+// route, which draws itself in (flown part amber, with a shimmer running along it, the rest
+// dim), the airports and the plane as dots, and on the right the flight, its route, the
+// arrival time (sliding over to the time left, and back) and a progress bar. `t` is seconds
+// since the screen arrived; the globe turns slowly all the while.
+struct FlightInfo;
+void drawFlight(float t, const FlightInfo& f, const GlobeLook& look);
