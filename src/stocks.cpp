@@ -1,5 +1,6 @@
 // Stock and index quotes.
-// Primary: Yahoo Finance chart endpoint (no API key, covers indices like ^GSPC).
+// Primary: Yahoo Finance's spark endpoint (up to 20 symbols a request), then its chart endpoint
+// for any it left out (no API key, both cover indices like ^GSPC).
 // Fallback: Finnhub (needs a free API key; US stocks/ETFs only, no indices).
 #include "data.h"
 #include "http_util.h"
@@ -48,11 +49,16 @@ static int fillSpark(JsonObjectConst result, long dayStart, long dayEnd, long re
   if (first >= t1 || (ts[ts.size() - 1] | 0L) < t0) t0 = first, t1 = first + (regEnd - regStart);  // still not: start at the first price
   long len = t1 - t0;
   int latest = -1;
-  for (size_t i = 0; i < ts.size() && i < close.size(); i++) {
-    if (!close[i].is<float>()) continue;  // Yahoo leaves gaps as null
-    long t = ts[i] | 0L;
+  int i = -1;
+  auto at = ts.begin();
+  for (JsonVariantConst price : close) {  // (side by side: looking each up by index starts from the first every time)
+    if (at == ts.end()) break;
+    long t = *at | 0L;
+    ++at;
+    i++;
+    if (!price.is<float>()) continue;  // Yahoo leaves gaps as null
     if (t < t0 || t > t1) continue;       // not this part of the day
-    float v = close[i].as<float>();
+    float v = price.as<float>();
     bool ext = t < regStart || t > regEnd;  // (the regular session's close is stamped at regEnd)
     // The last price in a column wins. A price stamped at the very end goes in the last column.
     int col = min((int)((int64_t)(t - t0) * StockQuote::SPARK_COLS / len), StockQuote::SPARK_COLS - 1);
@@ -82,9 +88,9 @@ static String companyName(String n) {
   return n;
 }
 
-static bool fetchYahoo(const String& symbol, StockQuote& q) {
-  JsonDocument filter;
-  JsonObject meta = filter["chart"]["result"][0]["meta"].to<JsonObject>();
+// The parts of Yahoo's answer for a symbol that are used (the rest is skipped as it arrives).
+static void quoteFilter(JsonVariant f) {
+  JsonObject meta = f["meta"].to<JsonObject>();
   meta["regularMarketPrice"] = true;
   meta["chartPreviousClose"] = true;
   meta["shortName"] = true;
@@ -94,16 +100,13 @@ static bool fetchYahoo(const String& symbol, StockQuote& q) {
   meta["currentTradingPeriod"]["pre"]["start"] = true;
   meta["currentTradingPeriod"]["post"]["end"] = true;
   // 5-minute prices for the sparkline (the same request, just a finer interval).
-  filter["chart"]["result"][0]["timestamp"] = true;
-  filter["chart"]["result"][0]["indicators"]["quote"][0]["close"] = true;
+  f["timestamp"] = true;
+  f["indicators"]["quote"][0]["close"] = true;
+}
 
-  JsonDocument doc;
-  String url = "https://query1.finance.yahoo.com/v8/finance/chart/" + urlEncode(symbol) + "?range=1d&interval=5m";
-  bool extended = settings.extendedHours;
-  if (extended) url += "&includePrePost=true";  // pre-market and after-hours prices too
-  if (!httpGetJson(url, doc, filter)) return false;
-
-  JsonObject m = doc["chart"]["result"][0]["meta"];
+// Reads one symbol's answer (the chart and spark endpoints use the same format).
+static bool parseYahoo(JsonObjectConst result, bool extended, StockQuote& q) {
+  JsonObjectConst m = result["meta"];
   if (!m["regularMarketPrice"].is<float>()) return false;
   float price = m["regularMarketPrice"];
   float prev = m["chartPreviousClose"] | price;
@@ -116,7 +119,6 @@ static bool fetchYahoo(const String& symbol, StockQuote& q) {
 
   q.marketOpen = now >= openAt && now < closeAt;
   bool preMarket = extended && now >= preAt && now < openAt;
-  JsonObjectConst result = doc["chart"]["result"][0];
   bool latestExt;
   int latest = fillSpark(result, preAt, postEnd, openAt, closeAt, preMarket, q, &latestExt);
   // Outside the regular session the latest price is pre-market's or after-hours' if there is
@@ -135,6 +137,57 @@ static bool fetchYahoo(const String& symbol, StockQuote& q) {
   if (name.isEmpty()) name = m["shortName"] | "";
   q.name = companyName(name);
   return true;
+}
+
+static String yahooOptions(bool extended) {
+  String o = "range=1d&interval=5m";
+  if (extended) o += "&includePrePost=true";  // pre-market and after-hours prices too
+  return o;
+}
+
+static bool fetchYahoo(const String& symbol, StockQuote& q) {
+  JsonDocument filter, doc;
+  quoteFilter(filter["chart"]["result"][0].to<JsonVariant>());
+  bool extended = settings.extendedHours;
+  String url = "https://query1.finance.yahoo.com/v8/finance/chart/" + urlEncode(symbol) + "?" + yahooOptions(extended);
+  if (!httpGetJson(url, doc, filter)) return false;
+  return parseYahoo(doc["chart"]["result"][0], extended, q);
+}
+
+// Many symbols' prices take a lot of memory while they're read: use the big, slower PSRAM when
+// the board has it (the small internal memory is needed for secure connections).
+struct PsramAllocator : ArduinoJson::Allocator {
+  void* allocate(size_t n) override { return psramFound() ? ps_malloc(n) : malloc(n); }
+  void deallocate(void* p) override { free(p); }
+  void* reallocate(void* p, size_t n) override { return psramFound() ? ps_realloc(p, n) : realloc(p, n); }
+};
+
+#ifdef BOARD_HAS_PSRAM
+static const size_t SPARK_SYMBOLS = 20;  // the most Yahoo takes in one request
+#else
+static const size_t SPARK_SYMBOLS = 4;
+#endif
+
+// Several symbols in one request, out[from..to). Sets got[] for those that came through (it
+// leaves out ones it doesn't know, and answers in its own order). Returns the HTTP status.
+static int fetchSpark(std::vector<StockQuote>& out, size_t from, size_t to, std::vector<bool>& got) {
+  static PsramAllocator psram;
+  JsonDocument filter, doc(&psram);
+  JsonObject f = filter["spark"]["result"][0].to<JsonObject>();
+  f["symbol"] = true;
+  quoteFilter(f["response"][0].to<JsonVariant>());
+  bool extended = settings.extendedHours;
+  String url = "https://query1.finance.yahoo.com/v7/finance/spark?symbols=";
+  for (size_t i = from; i < to; i++) url += (i > from ? "," : "") + urlEncode(out[i].symbol);
+  int status = 0;
+  if (!httpGetJson(url + "&" + yahooOptions(extended), doc, filter, &status)) return status;
+  for (JsonObjectConst r : doc["spark"]["result"].as<JsonArrayConst>()) {
+    const char* sym = r["symbol"] | "";
+    for (size_t i = from; i < to; i++) {
+      if (!got[i] && out[i].symbol.equalsIgnoreCase(sym)) { got[i] = parseYahoo(r["response"][0], extended, out[i]); break; }
+    }
+  }
+  return status;
 }
 
 static bool fetchFinnhub(const String& symbol, const String& key, StockQuote& q) {
@@ -159,7 +212,17 @@ static bool fetchFinnhub(const String& symbol, const String& key, StockQuote& q)
   return true;
 }
 
-bool fetchQuote(const String& symbol, const String& finnhubKey, StockQuote& out) {
-  if (fetchYahoo(symbol, out)) return true;
-  return fetchFinnhub(symbol, finnhubKey, out);
+std::vector<bool> fetchQuotes(std::vector<StockQuote>& quotes, const String& finnhubKey) {
+  std::vector<bool> got(quotes.size(), false);
+  for (size_t from = 0; from < quotes.size(); from += SPARK_SYMBOLS) {
+    size_t to = min(from + SPARK_SYMBOLS, quotes.size());
+    int status = fetchSpark(quotes, from, to, got);
+    if (status <= 0) continue;  // no connection: asking for each one would only take longer to fail
+    // Any that didn't come through get a request of their own, then the backup source. (Not
+    // from Yahoo when it's turning us away for asking too often.)
+    for (size_t i = from; i < to; i++) {
+      if (!got[i]) got[i] = (status != 429 && fetchYahoo(quotes[i].symbol, quotes[i])) || fetchFinnhub(quotes[i].symbol, finnhubKey, quotes[i]);
+    }
+  }
+  return got;
 }

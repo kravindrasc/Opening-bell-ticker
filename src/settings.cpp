@@ -17,7 +17,7 @@ const char* leaguePath(const String& league) {
 
 void settingsDefaults(Settings& s) {
   s = Settings();
-  s.stocks = {{"^GSPC", "S&P500"}, {"^DJI", "DOW"}, {"^IXIC", "NASDAQ"}, {"AAPL", ""}, {"MSFT", ""}};
+  s.stocks = {{"^GSPC", "S&P500", false}, {"^DJI", "DOW", false}, {"^IXIC", "NASDAQ", false}, {"AAPL", "", false}, {"MSFT", "", false}};
   s.teams = {{"nfl", "17", "NE", "New England Patriots"}, {"mlb", "2", "BOS", "Boston Red Sox"}};
 }
 
@@ -87,7 +87,13 @@ void settingsToJson(const Settings& s, JsonDocument& doc) {
     JsonObject o = stocks.add<JsonObject>();
     o["symbol"] = st.symbol;
     o["label"] = st.label;
+    if (st.always) o["always"] = true;
   }
+  doc["stockShow"] = s.stockRule.show;
+  doc["stockMinMove"] = s.stockRule.minMove;
+  doc["stockDirection"] = s.stockRule.direction;
+  doc["stockTop"] = s.stockRule.top;
+  doc["stockBatch"] = s.stockRule.batch;
   JsonArray teams = doc["teams"].to<JsonArray>();
   for (auto& t : s.teams) {
     JsonObject o = teams.add<JsonObject>();
@@ -215,12 +221,20 @@ bool settingsFromJson(Settings& s, JsonVariantConst in) {
       String sym = o["symbol"] | "";
       sym.trim();
       sym.toUpperCase();
-      if (sym.isEmpty() || s.stocks.size() >= 30) continue;
+      if (sym.isEmpty() || (int)s.stocks.size() >= MAX_STOCKS) continue;
+      bool have = false;
+      for (auto& x : s.stocks) have |= x.symbol == sym;
+      if (have) continue;
       String label = o["label"] | "";
       label.trim();
-      s.stocks.push_back({sym, label});
+      s.stocks.push_back({sym, label, o["always"] | false});
     }
   }
+  if (in["stockShow"].is<int>()) s.stockRule.show = constrain(in["stockShow"].as<int>(), 0, 2);
+  if (in["stockMinMove"].is<float>()) s.stockRule.minMove = constrain(in["stockMinMove"].as<float>(), 0.1f, 50.0f);
+  if (in["stockDirection"].is<int>()) s.stockRule.direction = constrain(in["stockDirection"].as<int>(), 0, 2);
+  if (in["stockTop"].is<int>()) s.stockRule.top = constrain(in["stockTop"].as<int>(), 1, MAX_STOCKS);
+  if (in["stockBatch"].is<int>()) s.stockRule.batch = constrain(in["stockBatch"].as<int>(), 0, MAX_STOCKS);
 
   if (in["teams"].is<JsonArrayConst>()) {
     s.teams.clear();

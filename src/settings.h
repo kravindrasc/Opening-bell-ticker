@@ -5,10 +5,20 @@
 #include "ota.h"  // (OTA_DEFAULT_REPO)
 #include <ArduinoJson.h>
 #include <vector>
+#include "stockpick.h"
+
+// The most stocks the list takes. Each needs about 1.5 KB while prices refresh, which a board
+// without the extra memory (PSRAM) doesn't have to spare for 100.
+#ifdef BOARD_HAS_PSRAM
+static const int MAX_STOCKS = 100;
+#else
+static const int MAX_STOCKS = 30;
+#endif
 
 struct StockItem {
   String symbol;  // e.g. "AAPL", "^GSPC"
   String label;   // what to show on the panel, e.g. "S&P500" (blank = symbol)
+  bool always = false;  // starred: shown even when stockRule leaves it out
 };
 
 struct TeamItem {
@@ -78,6 +88,7 @@ struct Settings {
   bool weatherHours = false;     // extra screen: the next three 3-hour steps
   bool weatherDays = false;      // extra screen: the next three days
   std::vector<StockItem> stocks;
+  StockRule stockRule;           // which of them take a turn on the panel (stockpick.h)
   std::vector<TeamItem> teams;
 
   uint8_t brightness = 80;       // 0-255

@@ -53,11 +53,16 @@ a.btn { display: inline-block; border-radius: 10px; text-decoration: none; white
 #github a:not(.btn) { color: var(--accent); }
 .btn.primary { background: var(--accent); color: var(--accent-text); }
 .btn.danger { color: var(--down); }
-input[type=text], input[type=password], input[type=number], select {
+input[type=text], input[type=password], input[type=number], select, textarea {
   font: inherit; color: var(--text); background: var(--bg); border: 1px solid var(--line);
   border-radius: 10px; padding: 9px 12px; width: 100%; min-width: 0; }
-input:focus, select:focus { outline: 2px solid var(--accent); outline-offset: -1px; }
-.add { display: flex; gap: 8px; }
+input:focus, select:focus, textarea:focus { outline: 2px solid var(--accent); outline-offset: -1px; }
+.add { display: flex; gap: 8px; align-items: flex-start; }
+.add textarea { flex: 1; resize: none; display: block; overflow-y: auto; max-height: 160px; }
+@media (max-width: 480px) { #stockList .row { gap: 6px; } #stockList .label-input { width: 76px; padding: 9px 8px; } #stockList .icon { width: 30px; } }
+.icon.star.on { color: var(--accent); }
+.row.resting .main { opacity: .5; }  /* a stock the rule leaves out right now */
+.more { width: 100%; margin: 0 0 12px; font-size: 14px; }
 .add input { flex: 1; }
 .label-input { padding: 4px 8px !important; font-size: 13px; max-width: 120px; }
 .chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
@@ -75,6 +80,7 @@ input:focus, select:focus { outline: 2px solid var(--accent); outline-offset: -1
 .result .swatch { width: 14px; height: 14px; align-self: center; border-radius: 4px; }
 .field { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 10px 0; border-top: 1px solid var(--line); }
 .field:first-of-type { border-top: 0; }
+.field[hidden] { display: none; }
 .field > label { flex: 1; }
 .field .ctl { flex: none; width: 50%; max-width: 220px; display: flex; align-items: center; gap: 8px; justify-content: flex-end; }
 .field .ctl:has(> .switch:only-child) { width: auto; }  /* a lone switch needs no more room */
@@ -242,13 +248,36 @@ body.drag-active { user-select: none; -webkit-user-select: none; }
       </div>
       <div class="screen-body" hidden>
         <ul class="list" id="stockList"></ul>
+        <button class="btn more" type="button" id="stockMore" hidden></button>
         <form class="add" id="stockForm">
-          <input type="text" id="stockInput" placeholder="Add a symbol, e.g. NVDA" autocapitalize="characters" autocomplete="off" spellcheck="false">
+          <textarea id="stockInput" rows="1" aria-label="Symbols to add" placeholder="NVDA, AAPL, MSFT" autocapitalize="characters" autocomplete="off" spellcheck="false"></textarea>
           <button class="btn primary" type="submit">Add</button>
         </form>
         <div class="chips" id="quickStocks"></div>
-        <p class="hint">Any Yahoo Finance symbol works: stocks (AAPL), ETFs (SPY), indices (^GSPC), crypto (BTC-USD). The label is what shows on the panel (up to about 6 characters). Drag <span class="grip-inline" aria-hidden="true"></span> to change the order they appear in.</p>
-        <div class="field" style="margin-top:8px"><label for="sparkline">Sparkline
+        <p class="hint">Add one symbol or a whole list, separated by commas, spaces or new lines (<span id="stockRoom"></span>). Any Yahoo Finance symbol works: stocks (AAPL), ETFs (SPY), indices (^GSPC), crypto (BTC-USD). The label is what shows on the panel (up to about 6 characters). Drag <span class="grip-inline" aria-hidden="true"></span> to change the order they appear in.</p>
+        <div class="field" style="margin-top:8px"><label for="stockShow">Which stocks to show
+          <div class="hint" id="stockShowHint"></div></label>
+          <div class="ctl"><select id="stockShow">
+            <option value="0">All of them</option>
+            <option value="1">Only big moves</option>
+            <option value="2">Only the biggest moves</option>
+          </select></div></div>
+        <div class="field" id="stockMinMoveField"><label for="stockMinMove">Moved at least
+          <div class="hint">Today's change since the previous close, as shown on the panel.</div></label>
+          <div class="ctl"><input type="number" id="stockMinMove" min="0.1" max="50" step="0.5" inputmode="decimal"><span class="val">%</span></div></div>
+        <div class="field" id="stockTopField"><label for="stockTop">How many</label>
+          <div class="ctl"><select id="stockTop"></select></div></div>
+        <div class="field" id="stockDirectionField"><label for="stockDirection">Direction</label>
+          <div class="ctl"><select id="stockDirection">
+            <option value="0">Up or down</option>
+            <option value="1">Only up</option>
+            <option value="2">Only down</option>
+          </select></div></div>
+        <div class="field" id="stockBatchField"><label for="stockBatch">At a time
+          <div class="hint">With a long list, shows a few each time around, then the other screens, and carries on with the next few after that.</div></label>
+          <div class="ctl"><select id="stockBatch"></select></div></div>
+        <p class="hint" id="stockNow" style="margin:0 0 10px"></p>
+        <div class="field"><label for="sparkline">Sparkline
           <div class="hint">A chart of the trading session, stretched across its width whatever the time of day: green or red with a soft fill while the market is open, blue (the last session) while it's closed. While the market is open its latest price flashes slowly, green if the stock is up and red if it's down. Off shows the name, the price and the change on rows of their own, with a moon in the corner while the market is closed.</div></label>
           <div class="ctl"><label class="switch"><input type="checkbox" id="sparkline"><span></span></label></div></div>
         <div class="field" id="stockLayoutField"><label for="stockLayout">Sparkline style
@@ -635,6 +664,8 @@ function renderSummaries() {
   const zone = ZONES.find(([v]) => v === cfg.tz)?.[1] || cfg.tz;
   $('clockSummary').textContent = `12-hour · ${zone}` + (cfg.clockColorOn ? ' · custom color' : '');
   $('stocksSummary').textContent = (cfg.stocks.length ? plural(cfg.stocks.length, 'symbol', 'symbols') : 'No symbols yet') +
+    (cfg.stockShow == 1 ? ` · moves of ${cfg.stockMinMove}%+` : cfg.stockShow == 2 ? ` · ${cfg.stockTop} biggest moves` : '') +
+    (cfg.stockShow != 2 && cfg.stockBatch > 0 ? ` · ${cfg.stockBatch} at a time` : '') +
     (!cfg.sparkline ? '' : cfg.stockLayout == 1 ? ' · full-width sparklines' : ' · sparklines') + (cfg.extendedHours ? ' · after hours' : '') + (cfg.changeSwap ? ' · % and $' : '') + (cfg.stockNames ? ' · full names' : '') + (cfg.indexStyle == 1 ? ' · indices trend' : '');
   const extras = [cfg.weatherHours && 'next hours', cfg.weatherDays && '3-day'].filter(Boolean);
   $('weatherSummary').textContent = (cfg.weatherPlace || 'No location yet') + (cfg.weatherCelsius ? ' · °C' : ' · °F') +
@@ -775,7 +806,7 @@ function rowGrip(arr, i, rerender, name) {
     const order = [...row.parentElement.children].map(r => +r.dataset.i);
     if (order.some((v, k) => v !== k)) {
       const items = order.map(k => arr[k]);
-      arr.splice(0, arr.length, ...items);
+      arr.splice(0, items.length, ...items);  // (a shortened list shows only the first ones: the rest stay)
       dirty();
     }
     setTimeout(rerender, 160);  // (after it settles)
@@ -795,11 +826,63 @@ function rowGrip(arr, i, rerender, name) {
 }
 
 // ---------- stocks ----------
+const STOCKS_SHORT = 10;  // a longer list shows this many, with a button for the rest
+let allStocksShown = false;
+const maxStocks = () => cfg.maxStocks || 30;
+
+// Which stocks take a turn now: the same rules as stockpick.h on the ticker (keep the two
+// alike). Taking turns starts from the top of the list here.
+function pickStocks() {
+  const all = cfg.stocks.map(s => ({ s, live: status?.stocks?.find(q => q.symbol === s.symbol) }));
+  const show = +cfg.stockShow || 0, dir = +cfg.stockDirection || 0, batch = show === 2 ? 0 : +cfg.stockBatch || 0;
+  const pct = (x) => x.live?.changePct || 0;
+  const fits = (x) => show === 0 || !!x.live?.ok && !(dir === 1 && pct(x) <= 0) && !(dir === 2 && pct(x) >= 0) &&
+    (show === 2 || Math.round(Math.abs(pct(x)) * 100) >= Math.round(cfg.stockMinMove * 100));
+  let turn, matching;
+  if (show === 2 || batch) {
+    let rest = all.filter(x => !x.s.always && fits(x));
+    if (show === 2) rest = rest.sort((a, b) => Math.abs(pct(b)) - Math.abs(pct(a))).slice(0, cfg.stockTop);
+    matching = [...all.filter(x => x.s.always), ...rest];
+    turn = batch ? [...all.filter(x => x.s.always), ...rest.slice(0, batch)] : matching;
+  } else turn = matching = all.filter(x => x.s.always || fits(x));
+  return { turn: turn.map(x => x.s), matching: matching.map(x => x.s) };
+}
+function syncStockRule() {
+  const show = +cfg.stockShow || 0;
+  $('stockMinMoveField').hidden = show !== 1;
+  $('stockTopField').hidden = show !== 2;
+  $('stockDirectionField').hidden = show === 0;
+  $('stockBatchField').hidden = show === 2;
+  $('stockShowHint').textContent = [
+    'Every stock on the list takes a turn.',
+    'Only stocks that have moved enough today take a turn, so what shows changes through the day. Star the ones you always want to see.',
+    'Only the stocks on your list that have moved the most today, largest first. Star the ones you always want to see.'][show];
+}
+function renderStockNow() {
+  const { turn, matching } = pickStocks(), n = cfg.stocks.length;
+  const rule = cfg.stockShow > 0, loaded = status?.stocks?.some(q => q.ok);
+  $('stockNow').hidden = !n || !(rule || cfg.stockBatch > 0);
+  $('stockNow').textContent = rule && !loaded ? 'Waiting for prices…'
+    : !matching.length ? 'No stocks fit right now, so the other screens show without them.'
+    : (rule ? `Showing now: ${matching.length} of ${n}` : plural(n, 'stock', 'stocks')) +
+      (turn.length < matching.length ? `, ${turn.length} each time around` : '') +
+      `. That takes about ${turnTime(turn.length)} each time around.`;
+}
+function turnTime(k) {
+  const s = k * (Math.max(2, cfg.rotateSeconds || 5) + (cfg.scrollEnabled ? 68 / Math.max(10, cfg.scrollSpeed) * SLIDE_STRETCH : 0));
+  return s < 90 ? Math.round(s) + ' seconds' : plural(Math.round(s / 60), 'minute', 'minutes');
+}
 function renderStocks() {
   if (document.querySelector('#stockList .row.dragging')) return;  // (not mid-drag: the status refresh waits)
   const list = $('stockList'); list.replaceChildren();
   if (!cfg.stocks.length) list.append(el('li', { class: 'empty' }, 'No symbols yet.'));
-  cfg.stocks.forEach((s, i) => {
+  const long = cfg.stocks.length > STOCKS_SHORT + 2, showing = new Set(pickStocks().matching);
+  const some = cfg.stockShow > 0 || cfg.stockBatch > 0;  // (a star only matters when some are left out)
+  $('stockMore').hidden = !long;
+  $('stockMore').textContent = allStocksShown ? 'Show fewer' : `Show all ${cfg.stocks.length}`;
+  $('stockRoom').textContent = `${cfg.stocks.length} of up to ${maxStocks()}`;
+  renderStockNow();
+  (long && !allStocksShown ? cfg.stocks.slice(0, STOCKS_SHORT) : cfg.stocks).forEach((s, i) => {
     const live = status?.stocks?.find(q => q.symbol === s.symbol);
     let meta = 'Waiting for data…';
     let cls = 'meta';
@@ -810,29 +893,59 @@ function renderStocks() {
     }
     const label = el('input', { type: 'text', class: 'label-input', placeholder: 'Label', maxlength: '10', value: s.label || '' });
     label.addEventListener('input', () => { s.label = label.value.toUpperCase(); dirty(); });
-    const row = el('li', { class: 'row' },
+    const star = some && el('button', { class: 'icon star' + (s.always ? ' on' : ''), type: 'button', 'aria-pressed': String(!!s.always),
+      title: s.always ? 'Always shown' : 'Always show this one', 'aria-label': `Always show ${s.symbol}`,
+      onclick: () => { if (s.always) delete s.always; else s.always = true; renderStocks(); dirty(); } }, s.always ? '★' : '☆');
+    const row = el('li', { class: 'row' + (showing.has(s) ? '' : ' resting') },
       rowGrip(cfg.stocks, i, renderStocks, s.symbol),
       el('div', { class: 'main' }, el('div', { class: 'title sym' }, s.symbol), el('div', { class: cls }, meta)),
       label,
-      el('div', { class: 'icon-btns' }, el('button', { class: 'icon', title: 'Remove', type: 'button',
+      el('div', { class: 'icon-btns' }, star || null, el('button', { class: 'icon', title: 'Remove', type: 'button',
         onclick: () => { cfg.stocks.splice(i, 1); renderStocks(); dirty(); } }, '✕')));
     row.dataset.i = i;
     list.append(row);
   });
   const quick = $('quickStocks'); quick.replaceChildren();
+  if (cfg.stocks.length >= maxStocks()) return;
   QUICK.filter(q => !cfg.stocks.some(s => s.symbol === q.symbol)).forEach(q =>
     quick.append(el('button', { class: 'chip', type: 'button',
       onclick: () => { cfg.stocks.push({ symbol: q.symbol, label: q.label }); renderStocks(); dirty(); } }, '+ ' + q.name)));
 }
 $('stockForm').addEventListener('submit', (e) => {
   e.preventDefault();
-  const sym = $('stockInput').value.trim().toUpperCase();
-  if (!sym) return;
-  if (cfg.stocks.some(s => s.symbol === sym)) { toast(sym + ' is already on the list'); return; }
-  cfg.stocks.push({ symbol: sym, label: '' });
-  $('stockInput').value = '';
-  renderStocks(); dirty();
+  // One symbol or many. A "$" in front is dropped, and a share class goes the way Yahoo
+  // writes it (BRK.B -> BRK-B).
+  const symbols = [...new Set($('stockInput').value.toUpperCase().split(/[\s,;]+/)
+    .map(s => s.replace(/^\$/, '').replace(/^([A-Z]{1,5})\.([AB])$/, '$1-$2')).filter(Boolean))];
+  if (!symbols.length) return;
+  const have = new Set(cfg.stocks.map(s => s.symbol));
+  const fresh = symbols.filter(s => !have.has(s)), room = Math.max(0, maxStocks() - cfg.stocks.length);
+  const added = fresh.slice(0, room), left = fresh.slice(room), dups = symbols.length - fresh.length;
+  for (const symbol of added) cfg.stocks.push({ symbol, label: '' });
+  $('stockInput').value = left.join(', ');  // (what didn't fit stays, to add once there's room)
+  sizeStockInput();
+  if (added.length) { renderStocks(); dirty(); }
+  if (left.length) toast(`The list holds ${maxStocks()}. ${plural(left.length, "symbol didn't", "symbols didn't")} fit.`);
+  else if (!added.length) toast(symbols.length === 1 ? symbols[0] + ' is already on the list' : 'Those are all on the list already');
+  else if (symbols.length > 1) toast(`Added ${added.length}` + (dups ? `, ${dups} already on the list` : ''));
 });
+function sizeStockInput() { const t = $('stockInput'); t.style.height = ''; t.style.height = t.scrollHeight + 2 + 'px'; }
+$('stockInput').addEventListener('input', sizeStockInput);
+$('stockInput').addEventListener('keydown', (e) => {
+  if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); $('stockForm').requestSubmit(); }
+});
+$('stockMore').addEventListener('click', () => { allStocksShown = !allStocksShown; renderStocks(); });
+for (const n of [3, 5, 10, 15, 20, 30]) $('stockTop').append(new Option(n, n));
+$('stockBatch').append(new Option('All of them', 0));
+for (const n of [5, 10, 15, 20, 30]) $('stockBatch').append(new Option(n, n));
+for (const id of ['stockShow', 'stockTop', 'stockDirection', 'stockBatch']) $(id).addEventListener('change', () => {
+  cfg[id] = +$(id).value; syncStockRule(); renderStocks(); dirty();
+});
+$('stockMinMove').addEventListener('input', () => {
+  const v = parseFloat($('stockMinMove').value);
+  if (v >= 0.1 && v <= 50) { cfg.stockMinMove = Math.round(v * 100) / 100; renderStocks(); dirty(); }
+});
+$('stockMinMove').addEventListener('change', () => { $('stockMinMove').value = cfg.stockMinMove; });
 
 // ---------- teams ----------
 function gamesFor(t) {
@@ -1179,6 +1292,13 @@ function fillForm() {
   $('moversStyle').value = String(cfg.moversStyle ?? 0);
   $('indexStyle').value = String(cfg.indexStyle ?? 0);
   $('stockLayout').value = String(cfg.stockLayout ?? 0);
+  for (const id of ['stockShow', 'stockTop', 'stockDirection', 'stockBatch']) {
+    const v = String(cfg[id] ?? 0);
+    if (![...$(id).options].some(o => o.value === v)) $(id).append(new Option(v, v));  // (set some other way)
+    $(id).value = v;
+  }
+  $('stockMinMove').value = cfg.stockMinMove ?? 3;
+  syncStockRule();
   $('marketsStyle').value = String(cfg.marketsStyle ?? 1);
   $('worldTimeStyle').value = String(cfg.worldTimeStyle ?? 1);
   for (const part of ['Land', 'Sea']) {
@@ -1507,7 +1627,7 @@ class PvPlayer {
       case 'clock': return [status?.holiday && status.holiday !== 'none' ? { key: '#clock', dt: .05, n: 40 } : still('#clock')];
       case 'weather': return [still('#weather'), cfg.weatherHours && still('#wx-hours'), cfg.weatherDays && still('#wx-days')].filter(Boolean);
       case 'stocks':  // moving: the dollar change, or the full name
-        return cfg.stocks.map(q => cfg.sparkline && cfg.stockLayout == 1 || cfg.indexStyle == 1 && q.symbol.startsWith('^') ? moving(q.symbol, { slide: S })
+        return pickStocks().turn.map(q => cfg.sparkline && cfg.stockLayout == 1 || cfg.indexStyle == 1 && q.symbol.startsWith('^') ? moving(q.symbol, { slide: S })
           : cfg.changeSwap || cfg.stockNames || cfg.sparkline ? moving(q.symbol) : still(q.symbol));  // (an index trend draws its chart; a sparkline's end flashes)
       case 'movers': return [{ key: '#movers', endless: true, dt: 1 / Math.min(30, Math.max(10, cfg.scrollSpeed)) }];
       case 'markets': return [cfg.marketsStyle == 1 ? { key: '#markets', endless: true, dt: 1 / 15 } : still('#markets')];
@@ -1524,7 +1644,7 @@ class PvPlayer {
     return [];
   }
   emptyNote() {
-    return { stocks: 'Add a symbol to see a preview.', worldtime: 'Add a place to see a preview.', games: status ? 'No games in the window to preview.' : 'Loading…' }[this.key] || '';
+    return { stocks: cfg.stocks.length ? 'No stocks fit right now.' : 'Add a symbol to see a preview.', worldtime: 'Add a place to see a preview.', games: status ? 'No games in the window to preview.' : 'Loading…' }[this.key] || '';
   }
   stream(card, from) { return new PvStream(card, from ?? -(card.slide || 0)); }  // (from its slide in)
   tick(now) {

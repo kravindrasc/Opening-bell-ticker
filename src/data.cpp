@@ -77,26 +77,44 @@ static uint32_t refreshStocks(bool force) {
   // market is open: don't show CLOSED, and check again soon instead of in 30 minutes.
   bool clockSet = time(nullptr) >= 1700000000;
 
+  auto lastOf = [&](const String& symbol) -> const StockQuote* {
+    for (auto& p : previous) if (p.symbol == symbol) return &p;
+    return nullptr;
+  };
+  // The ones to fetch: all, or only those that failed last time.
+  std::vector<StockQuote> fetched;
+  for (auto& item : items) {
+    const StockQuote* last = lastOf(item.symbol);
+    if (!all && last && !last->failed) continue;
+    StockQuote q;
+    q.symbol = item.symbol;
+    fetched.push_back(q);
+  }
+  std::vector<bool> got = fetchQuotes(fetched, key);
+
   std::vector<StockQuote> fresh;
+  fresh.reserve(items.size());
   bool anyOpen = false, anyFetched = items.empty(), anyFailed = false;
+  size_t next = 0;  // (`fetched` is in the same order)
   for (auto& item : items) {
     StockQuote q;
     q.symbol = item.symbol;
-    q.label = item.label;
-    const StockQuote* last = nullptr;
-    for (auto& p : previous) if (p.symbol == item.symbol) { last = &p; break; }
-    if (!all && last && !last->failed) {  // only retrying the failed ones, and this one is fine
-      q = *last;
-      q.label = item.label;
-    } else if (fetchQuote(item.symbol, key, q)) {
-      q.fetchedMs = millis();
-      anyFetched = true;
-    } else {
-      // keep showing the last good value rather than blanking the screen
-      if (last) { q = *last; q.label = item.label; }
-      q.failed = true;
-      anyFailed = true;
+    const StockQuote* last = lastOf(item.symbol);
+    if (next < fetched.size() && fetched[next].symbol == item.symbol) {
+      if (got[next]) {
+        q = fetched[next];
+        q.fetchedMs = millis();
+        anyFetched = true;
+      } else {
+        if (last) q = *last;  // keep showing the last good value rather than blanking the screen
+        q.failed = true;
+        anyFailed = true;
+      }
+      next++;
+    } else if (last) {
+      q = *last;  // only retrying the failed ones, and this one is fine
     }
+    q.label = item.label;
     if (last && !q.openAt) { q.openAt = last->openAt; q.preAt = last->preAt; }  // the backup source has no
     if (last && q.name.isEmpty()) q.name = last->name;                          // times or names: keep ours
     if (!clockSet) q.marketOpen = true;

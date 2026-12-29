@@ -110,6 +110,7 @@ void startDataTask();
 void requestRefresh();
 
 // Fetchers (stocks.cpp / sports.cpp). They do network I/O and must not hold the lock.
-bool fetchQuote(const String& symbol, const String& finnhubKey, StockQuote& out);
+// Fills in each quote (its symbol is set), many per request. Returns which ones came through.
+std::vector<bool> fetchQuotes(std::vector<StockQuote>& quotes, const String& finnhubKey);
 // date: "" = ESPN's current board (today, or this week for football); "YYYYMMDD" = that US Eastern day.
 bool fetchScoreboard(const String& league, std::vector<Game>& out, const String& date = "");

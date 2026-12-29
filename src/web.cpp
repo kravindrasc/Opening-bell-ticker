@@ -58,6 +58,7 @@ static void handleGetConfig() {
   unlockData();
   doc["hasFinnhubKey"] = doc["finnhubKey"].as<String>().length() > 0;
   doc.remove("finnhubKey");
+  doc["maxStocks"] = MAX_STOCKS;
   sendJson(doc);
 }
 

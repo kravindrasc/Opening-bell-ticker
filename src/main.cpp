@@ -9,6 +9,7 @@
 #include <WiFiManager.h>
 #include <ESPmDNS.h>
 #include <time.h>
+#include <algorithm>
 #include "settings.h"
 #include "data.h"
 #include "display.h"
@@ -270,6 +271,46 @@ static bool liveOnlyModeLocked() {
   return false;
 }
 
+// The stocks taking their turn this time around (stockpick.h). They're picked as the rotation
+// comes around to the stocks and then kept until the last has shown: prices keep changing, and
+// picking again at each stock could skip some, or never get past them to the other screens.
+static std::vector<String> stockTurn;
+static String stockTurnLast;     // the last one that took a turn, when they take turns...
+static String stockResumeAfter;  // ...and once it has shown: where the next time around starts
+static uint32_t stockTurnRules = 0;
+
+// Changes when the list or the rule does (a saved setting then applies right away).
+static uint32_t stockRulesLocked() {
+  uint32_t h = 2166136261u;
+  auto add = [&](const void* p, size_t n) { for (size_t i = 0; i < n; i++) h = (h ^ ((const uint8_t*)p)[i]) * 16777619u; };
+  const StockRule& r = settings.stockRule;
+  int v[] = {r.show, (int)lroundf(r.minMove * 100), r.direction, r.top, r.batch, settings.stocksEnabled};
+  add(v, sizeof(v));
+  for (auto& q : dataStore.stocks) add(q.symbol.c_str(), q.symbol.length() + 1);
+  for (auto& s : settings.stocks) if (s.always) add(s.symbol.c_str(), s.symbol.length() + 1);
+  return h;
+}
+
+static void pickStockTurnLocked() {
+  stockTurnRules = stockRulesLocked();
+  stockTurn.clear();
+  std::vector<StockState> all;
+  int from = 0;
+  for (auto& q : dataStore.stocks) {
+    StockState s;
+    s.ok = q.ok;
+    s.pct = q.changePct;
+    for (auto& item : settings.stocks) if (item.symbol == q.symbol) { s.always = item.always; break; }
+    all.push_back(s);
+    if (q.symbol == stockResumeAfter) from = all.size();
+  }
+  int last;
+  for (int i : pickStocks(all, settings.stockRule, from, last)) stockTurn.push_back(dataStore.stocks[i].symbol);
+  stockTurnLast = last >= 0 ? dataStore.stocks[last].symbol : String();
+}
+
+static bool isStockCard(const Card& c) { return !c.isGame && !c.key.isEmpty() && !c.key.startsWith("#"); }
+
 static std::vector<Card> buildCards() {
   std::vector<Card> list;
   lockData();
@@ -297,7 +338,9 @@ static std::vector<Card> buildCards() {
       if (settings.worldTimeEnabled && !onlyLive && clockSet && !settings.worldZones.empty()) list.push_back({false, WORLDTIME_KEY});
     } else if (kind == "stocks") {
       if (settings.stocksEnabled && !onlyLive) {
-        for (auto& q : dataStore.stocks) list.push_back({false, q.symbol});
+        for (auto& sym : stockTurn) {
+          for (auto& q : dataStore.stocks) if (q.symbol == sym) { list.push_back({false, sym}); break; }
+        }
       }
     } else if (kind == "games") {
       if (settings.sportsEnabled) {
@@ -307,18 +350,41 @@ static std::vector<Card> buildCards() {
       }
     }
   }
+  // No stock fits the rule and no other screen is on: the biggest move beats a "No data" screen.
+  if (list.empty() && settings.stocksEnabled && !onlyLive && !dataStore.stocks.empty()) {
+    const StockQuote* best = &dataStore.stocks[0];
+    for (auto& q : dataStore.stocks) if (q.ok && (!best->ok || fabsf(q.changePct) > fabsf(best->changePct))) best = &q;
+    list.push_back({false, best->symbol});
+  }
   unlockData();
   return list;
 }
 
 // The item after `after` in the rotation (the first one if `after` is gone).
 static Card cardAfter(const Card& after) {
+  lockData();
+  auto inTurn = [&] { return isStockCard(after) && std::find(stockTurn.begin(), stockTurn.end(), after.key) != stockTurn.end(); };
+  if (!inTurn() || stockRulesLocked() != stockTurnRules) pickStockTurnLocked();
+  bool turnDone = inTurn() && stockTurn.back() == after.key;
   std::vector<Card> list = buildCards();
-  if (list.empty()) return Card();
-  for (size_t i = 0; i < list.size(); i++) {
-    if (list[i].same(after)) return list[(i + 1) % list.size()];
+  Card next = list.empty() ? Card() : list[0];
+  bool found = false;
+  for (size_t i = 0; i < list.size() && !found; i++) {
+    if (list[i].same(after)) { next = list[(i + 1) % list.size()]; found = true; }
   }
-  return list[0];
+  if (!found && isStockCard(after)) {  // a changed setting just took it out: on to the ones that are in
+    for (auto& c : list) if (isStockCard(c)) { next = c; break; }
+  }
+  if (turnDone) {
+    if (!stockTurnLast.isEmpty()) stockResumeAfter = stockTurnLast;
+    if (isStockCard(next)) {  // nothing but stocks in the rotation: straight into the next turn
+      pickStockTurnLocked();
+      list = buildCards();
+      if (!list.empty()) next = list[0];
+    }
+  }
+  unlockData();
+  return next;
 }
 
 // Draws a card from the latest data into a slide canvas.
