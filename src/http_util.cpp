@@ -1,4 +1,5 @@
 #include "http_util.h"
+#include "netwatch.h"
 #include <HTTPClient.h>
 #include <WiFiClientSecure.h>
 
@@ -88,6 +89,7 @@ long httpPipe(const String& url, const std::function<void(const uint8_t*, size_t
   http.collectHeaders(headerKeys, 1);
   if (!http.begin(client, url)) return -1;
   int code = http.GET();
+  netResult(code > 0);  // (any answer, even an error, means the connection works: netwatch.h)
   if (code != HTTP_CODE_OK) {
     Serial.printf("[http] %d %s\n", code, url.c_str());
     http.end();
@@ -121,6 +123,7 @@ bool httpGetJson(const String& url, JsonDocument& out, JsonDocument& filter, int
   if (!http.begin(client, url)) return false;
 
   int code = http.GET();
+  netResult(code > 0);  // (any answer, even an error, means the connection works: netwatch.h)
   if (statusOut) *statusOut = code;
   if (code != HTTP_CODE_OK) {
     Serial.printf("[http] %d %s\n", code, url.c_str());

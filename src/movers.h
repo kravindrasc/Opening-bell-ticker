@@ -27,7 +27,8 @@ struct MoversData {
 extern MoversData movers;  // guarded by lockData()/unlockData()
 
 // Fetches the lists. Network I/O: data task only. Returns how long to wait before the next
-// refresh, in milliseconds: 5 minutes while the NYSE is open, 30 when it's closed.
+// refresh, in milliseconds: 5 minutes while the NYSE is open, up to 30 when it's
+// closed (never past the open).
 uint32_t refreshMovers();
 
 // The top `n` by size of move; gainers only (largest first); losers only (largest drop first).

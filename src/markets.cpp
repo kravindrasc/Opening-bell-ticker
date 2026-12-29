@@ -145,6 +145,12 @@ bool marketOpenBySchedule(int i, time_t now) {
   return false;
 }
 
+time_t nyseTimeToday(time_t now, int minute) {
+  const Exchange& e = EXCHANGES[NYSE_INDEX];
+  int64_t offset = (e.utcOffsetMin + (inDst(e.dst, now) ? 60 : 0)) * 60;
+  return (time_t)(((int64_t)now + offset) / 86400 * 86400 + minute * 60 - offset);
+}
+
 // ---------- Yahoo sessions ----------
 
 static int64_t yahooOpen[MARKET_COUNT], yahooClose[MARKET_COUNT];

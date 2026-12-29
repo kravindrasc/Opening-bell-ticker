@@ -24,6 +24,7 @@
 #include "worldtime.h"
 #include "preview.h"
 #include "flight.h"
+#include "netwatch.h"
 
 static const char* SETUP_AP = "Ticker-Setup";
 static const char* MOVERS_KEY = "#movers";    // the biggest movers tape
@@ -647,9 +648,20 @@ static WiFiManager* wifiManager = nullptr;
 static void connectWifi() {
   WiFi.mode(WIFI_STA);
   WiFi.setHostname(settings.hostname.c_str());
+  // No WiFi power saving (on by default): the radio naps between the router's signals and can
+  // miss requests, so the settings page and ticker.local stop answering. It's plugged in anyway.
+  WiFi.setSleep(false);
   WiFi.onEvent([](WiFiEvent_t event, WiFiEventInfo_t info) {
-    if (event == ARDUINO_EVENT_WIFI_STA_DISCONNECTED) diagMark("wifi: disconnected (reason %d)", info.wifi_sta_disconnected.reason);
-    else if (event == ARDUINO_EVENT_WIFI_STA_GOT_IP) diagMark("wifi: got IP");
+    // (While it's down it retries every few seconds: log each reason once, or it fills the log.)
+    static int lastReason = -1;
+    if (event == ARDUINO_EVENT_WIFI_STA_DISCONNECTED) {
+      int reason = info.wifi_sta_disconnected.reason;
+      if (reason != lastReason) diagMark("wifi: disconnected (reason %d)", reason);
+      lastReason = reason;
+    } else if (event == ARDUINO_EVENT_WIFI_STA_GOT_IP) {
+      diagMark("wifi: got IP, signal %d", (int)WiFi.RSSI());
+      lastReason = -1;
+    }
     else if (event == ARDUINO_EVENT_WIFI_STA_LOST_IP) diagMark("wifi: lost IP");
   });
 
@@ -713,6 +725,7 @@ void setup() {
   if (MDNS.begin(settings.hostname.c_str())) MDNS.addService("http", "tcp", 80);
   webBegin();  // the settings page runs on its own task, so it never stalls the animation
   startDataTask();
+  netWatchBegin();  // reconnects or restarts if the connection goes bad
 
   // Wait for the first prices or scores (at most 15 s), so the rotation starts with data.
   bootStep("Connected", "loading data", 0.80f, 0.97f, Colors::Green);

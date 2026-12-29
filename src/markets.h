@@ -27,6 +27,9 @@ void marketStatus(time_t now, Market out[MARKET_COUNT]);
 // The local schedule only (source 1 above).
 bool marketOpenBySchedule(int index, time_t now);
 
+// The UTC time of `minute` (after midnight, New York time) on New York's current date.
+time_t nyseTimeToday(time_t now, int minute);
+
 // True if the NYSE is closed all day on this date for a holiday.
 bool nyseHoliday(int year, int month, int day);
 

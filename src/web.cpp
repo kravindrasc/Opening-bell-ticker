@@ -30,6 +30,7 @@
 #include "diag.h"
 #include "http_util.h"
 #include "flight.h"
+#include "netwatch.h"
 #include <WebServer.h>
 #include <esp_system.h>
 #include <esp_core_dump.h>
@@ -141,6 +142,9 @@ static void handleStatus() {
   doc["ip"] = WiFi.localIP().toString();
   doc["ssid"] = WiFi.SSID();
   doc["rssi"] = WiFi.RSSI();
+  doc["netFails"] = netFails();            // requests failed in a row
+  doc["netReconnects"] = netReconnects();  // reconnects made by netwatch since boot
+  doc["netRestarts"] = netRestarts();      // restarts it made for trouble still going on
   doc["uptimeSec"] = millis() / 1000;
   doc["freeHeap"] = ESP.getFreeHeap();
   doc["time"] = (long)time(nullptr);

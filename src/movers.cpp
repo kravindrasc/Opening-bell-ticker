@@ -2,6 +2,7 @@
 #include "data.h"
 #include "markets.h"
 #include "http_util.h"
+#include "openpolicy.h"
 #include <algorithm>
 #include <math.h>
 
@@ -52,7 +53,14 @@ uint32_t refreshMovers() {
   dataStore.version++;
   unlockData();
   Serial.printf("[movers] %u large-cap movers from %d lists\n", (unsigned)found.size(), okLists);
-  return (marketOpenBySchedule(NYSE_INDEX, time(nullptr)) ? 5 : 30) * 60 * 1000UL;
+  // Checked right at the open, then every minute for 5 minutes while Yahoo's lists switch to
+  // the new day. A list that failed is retried in 2 minutes.
+  time_t now = time(nullptr);
+  int64_t open = nyseTimeToday(now, 9 * 60 + 30);
+  int64_t wait = openpolicy::closedWait(now, &open, 1, 5 * 60);
+  if (marketOpenBySchedule(NYSE_INDEX, now)) wait = std::min(wait, (int64_t)5 * 60);
+  if (okLists < (int)(sizeof(LISTS) / sizeof(LISTS[0]))) wait = std::min(wait, (int64_t)2 * 60);
+  return wait * 1000;
 }
 
 std::vector<Mover> topMovers(const MoversData& m, int n) {

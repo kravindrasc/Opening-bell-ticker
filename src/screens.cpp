@@ -14,6 +14,7 @@
 #include "weather.h"
 #include "holidays.h"
 #include "movers.h"
+#include "openpolicy.h"
 #include <time.h>
 #include <utility>
 #include <algorithm>
@@ -631,7 +632,27 @@ static void drawStockSide(const StockQuote& q, float swap, int nameOffset, float
 
 static Font sideLabelFont(const StockQuote& q) { return stockSideStyle(q) ? sideRow(q).lf : labelFont(); }
 
+// A price too old to pass as current, because fetches are failing: 10 minutes while it's
+// trading (fetched every minute), 75 while the market is closed (every 30), or from before an
+// open that was 10 minutes ago.
+static bool quoteOld(const StockQuote& q) {
+  time_t now = time(nullptr);
+  int64_t age = (millis() - q.fetchedMs) / 1000;
+  if (q.ok && now >= 1700000000 && (openpolicy::missedOpen(q.openAt, now, age) || openpolicy::missedOpen(q.preAt, now, age))) return true;
+  return q.ok && millis() - q.fetchedMs > (quoteLive(q) ? 10UL : 75UL) * 60 * 1000;
+}
+
+static void drawStockCard(const StockQuote& q, float swap, int nameOffset, float trendT);
 void drawStock(const StockQuote& q, float swap, int nameOffset, float trendT) {
+  drawStockCard(q, swap, nameOffset, trendT);
+  if (!quoteOld(q)) return;
+  // "OFFLINE" under the name where there's room (the full-width sparkline), else an amber dot
+  // in the top-left corner.
+  if (stockSideStyle(q) && sideRow(q).labelRoom >= textWidth("OFFLINE", Font::Tiny)) text(LEFT, 9, "OFFLINE", Colors::Amber, Font::Tiny);
+  else fillRect(0, 0, 2, 2, Colors::Amber);
+}
+
+static void drawStockCard(const StockQuote& q, float swap, int nameOffset, float trendT) {
   if (stockTrendStyle(q)) { drawIndexTrend(q, swap, nameOffset, trendT); return; }
   if (stockSideStyle(q)) { drawStockSide(q, swap, nameOffset, trendT); return; }
   clear();

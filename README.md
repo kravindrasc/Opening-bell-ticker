@@ -173,7 +173,7 @@ The page has two parts: **Screens**, one expandable card per kind of screen, and
   - **3-day forecast** (optional): tomorrow and the two days after, each with an icon, the high (white) and the low (blue).
 
   Weather comes from [Open-Meteo](https://open-meteo.com) (free, no API key). The location search on the settings page also uses Open-Meteo, straight from your browser.
-- **Biggest movers:** the US stocks moving the most today, up or down, as a tape that runs continuously across the panel. Only companies worth $10 billion or more are included. The list comes from Yahoo Finance's gainers, losers and most active lists, which are merged and ranked by the size of the move. It refreshes every 5 minutes while the NYSE is open and every 30 minutes when it's closed, when it shows the last session. Pick a style and how many movers to show:
+- **Biggest movers:** the US stocks moving the most today, up or down, as a tape that runs continuously across the panel. Only companies worth $10 billion or more are included. The list comes from Yahoo Finance's gainers, losers and most active lists, which are merged and ranked by the size of the move. It refreshes every 5 minutes while the NYSE is open and every 30 minutes when it's closed (plus right at the open), when it shows the last session. Pick a style and how many movers to show:
   - **Columns:** a "TOP MOVERS" card, then each stock as a column with its symbol, price, and change (green ▲ or red ▼), separated by dotted lines.
   - **Gainers over losers:** two tapes, the biggest gainers along the top and the biggest losers along the bottom (half of "How many" each). The bottom tape runs a little slower.
 
@@ -276,6 +276,8 @@ src/
   holidays.*      which holiday it is (fixed dates and rule-based ones), for the clock
   sports.cpp      ESPN scoreboards (today's and by date) — all ESPN parsing lives here
   http_util.*     HTTPS GET that streams JSON through a filter (ESPN responses can be >1 MB)
+  openpolicy.h    when to check prices around the market's open
+  netwatch.*      reconnects or restarts when the connection goes bad (the rules: netpolicy.h)
   display.*       drawing helpers over the HUB75 driver (fonts, colors, double buffering)
   screens.*       the stock / weather / clock / markets / game / message layouts
   globe.*         the world markets globe: timeline, sun position, globe drawing; the flight screen
@@ -297,13 +299,24 @@ src/
 
 **Refresh rates.**
 
-- **Stocks:** every 60 s while the market is open, every 30 min while it's closed.
+- **Stocks:** every 60 s while the market is open, every 30 min while it's closed, and right at each open (4:00 AM too with pre-market on), then every minute for 15 minutes. A symbol that fails is retried within 2 min. The timing rules are in `openpolicy.h`, tested by `tools/test_openpolicy.cpp`.
+- **Biggest movers:** every 5 min while the NYSE is open, every 30 min while it's closed, and right at the open, then every minute for 5 minutes (2 min after a list fails).
 - **Markets:** Yahoo market-time feed every 15 min (2 min after a failure); the open/closed dots themselves update from the clock on every rotation (on the globe, every frame).
 - **Weather:** every 15 min (2 min after a failure).
 - **Flight:** only as often as the tracked flight needs (see Flight above), about 15 to 25 lookups a flight.
 - **Sports:** today's scoreboard every 20 s during a live game, 60 s when a game starts within 30 min, otherwise every 5 min. The scoreboards for the days before and after today that the game window reaches into (recent finals and upcoming games) once an hour.
 
 The fetch task runs on its own core, so slow network calls never freeze the display.
+
+### Staying online
+
+The ESP32's WiFi library reconnects after most drops, but gives up after some, and can't tell when WiFi is up but nothing gets through. So the ticker also watches the connection itself (`netwatch.*`, with the rules in `netpolicy.h`):
+
+- **WiFi down:** reconnects after a minute, then every minute.
+- **WiFi up, but every request fails:** reconnects after 5 minutes, then every 5.
+- **Still no good after 15 minutes, or the fetch task stuck for 10:** restarts. Each restart that doesn't help doubles the wait before the next (30 minutes, 1 hour, up to 8), so an internet outage doesn't restart it over and over.
+
+WiFi power saving is off, so the settings page keeps answering. `tools/test_netpolicy.cpp` tests the rules against simulated outages.
 
 ## Updating gifted devices
 
@@ -340,6 +353,7 @@ After you change **Update from**, the ticker installs that project's latest rele
 | Sparkles, garbled pixels or wrong colors with jumper wires | Keep the wires short (under about 15 cm). The panel expects 5 V logic, and the S3 drives 3.3 V, which works on most panels but gets marginal over long wires. A 74HCT245 level-shifter board fixes it for good. |
 | Random resets when the screen is bright | The power supply is too weak. Use 5 V / 3 A+ and lower the brightness. |
 | `ticker.local` doesn't open (often on Android) | Use the IP shown on the panel at boot. |
+| Prices are old: `OFFLINE` under the name (full-width sparkline), or an amber dot in the top-left corner | Fetches have been failing: for 10 minutes while the market's open (or since it opened), 75 while it's closed. The ticker reconnects by itself, then restarts if that doesn't help (see [Staying online](#staying-online)). If it keeps happening, move it closer to the router, and look at `rssi` in `/api/status` (below about -75 is weak). To see what went wrong, press the board's reset button rather than unplugging it (the log survives a reset but not a power cut), then look at `previousBoot` in `/api/status`. |
 | Stocks stuck on "loading…" | Yahoo may be rate-limiting. Add a Finnhub key under Device. |
 
 ## Ideas / next up

@@ -3,12 +3,13 @@
 //
 // Refresh cadence:
 //   stocks  — every 60s while the market is open (or the clock is not set yet), every 30 min otherwise
+//             and right at each open (openpolicy.h). Symbols that failed are retried within 2 min
 //   sports  — today's board every 20s during a live game, 60s if a game starts within 30 min,
 //             else 5 min; the boards for the days either side once an hour (as many as the
 //             window needs). A game shows from settings.gamesBefore hours before it starts until
 //             settings.gamesAfter hours after it ends (48 each by default, 12-72).
 //   markets — Yahoo trading sessions every 15 min (2 min after a failure)
-//   movers  — Yahoo gainers / losers / most active lists, every 5 min while the NYSE is open (30 when closed)
+//   movers  — Yahoo gainers / losers / most active lists, every 5 min while the NYSE is open (30 when closed, and right at the open)
 //   weather — Open-Meteo every 15 min (2 min after a failure)
 //   flight  — Aviationstack, only as often as the tracked flight needs (see flight.h)
 #include "data.h"
@@ -18,6 +19,8 @@
 #include "markets.h"
 #include "movers.h"
 #include "flight.h"
+#include "netwatch.h"
+#include "openpolicy.h"
 #include <WiFi.h>
 #include <map>
 #include <algorithm>
@@ -47,7 +50,23 @@ static time_t typicalLength(Sport s) {
 struct DayBoards { std::vector<Game> games; uint32_t fetchedMs = 0; bool ok = false; };
 static std::map<String, DayBoards> dayBoards;
 
-static uint32_t refreshStocks() {
+// How long until the next check of every symbol, in milliseconds: a minute while anything is
+// trading, else up to 30 minutes, but never past an open.
+static uint32_t stocksWait(const std::vector<StockQuote>& quotes, bool anyOpen) {
+  if (anyOpen) return 60 * 1000;
+  time_t now = time(nullptr);
+  std::vector<int64_t> opens;
+  for (auto& q : quotes) { opens.push_back(q.openAt); opens.push_back(q.preAt); }
+  // New York's too, for symbols whose times aren't known (never fetched, or from Finnhub).
+  opens.push_back(nyseTimeToday(now, 9 * 60 + 30));
+  if (settings.extendedHours) opens.push_back(nyseTimeToday(now, 4 * 60));
+  return openpolicy::closedWait(now, opens.data(), opens.size(), 15 * 60) * 1000;
+}
+
+// Fetches every symbol when that's due (or `force`), otherwise only the ones that failed.
+static uint32_t refreshStocks(bool force) {
+  static uint32_t nextAll = 0;
+  bool all = force || (int32_t)(millis() - nextAll) >= 0;
   lockData();
   std::vector<StockItem> items = settings.stocks;
   String key = settings.finnhubKey;
@@ -59,20 +78,27 @@ static uint32_t refreshStocks() {
   bool clockSet = time(nullptr) >= 1700000000;
 
   std::vector<StockQuote> fresh;
-  bool anyOpen = false;
+  bool anyOpen = false, anyFetched = items.empty(), anyFailed = false;
   for (auto& item : items) {
     StockQuote q;
     q.symbol = item.symbol;
     q.label = item.label;
-    if (!fetchQuote(item.symbol, key, q)) {
+    const StockQuote* last = nullptr;
+    for (auto& p : previous) if (p.symbol == item.symbol) { last = &p; break; }
+    if (!all && last && !last->failed) {  // only retrying the failed ones, and this one is fine
+      q = *last;
+      q.label = item.label;
+    } else if (fetchQuote(item.symbol, key, q)) {
+      q.fetchedMs = millis();
+      anyFetched = true;
+    } else {
       // keep showing the last good value rather than blanking the screen
-      for (auto& p : previous) {
-        if (p.symbol == item.symbol) { q = p; q.label = item.label; break; }
-      }
+      if (last) { q = *last; q.label = item.label; }
+      q.failed = true;
+      anyFailed = true;
     }
-    if (q.name.isEmpty()) {  // the backup source has no names: keep the one we had
-      for (auto& p : previous) if (p.symbol == item.symbol) q.name = p.name;
-    }
+    if (last && !q.openAt) { q.openAt = last->openAt; q.preAt = last->preAt; }  // the backup source has no
+    if (last && q.name.isEmpty()) q.name = last->name;                          // times or names: keep ours
     if (!clockSet) q.marketOpen = true;
     anyOpen |= q.marketOpen || q.extendedOpen;
     fresh.push_back(q);
@@ -80,10 +106,16 @@ static uint32_t refreshStocks() {
 
   lockData();
   dataStore.stocks = fresh;
-  dataStore.stocksUpdatedMs = millis();
+  if (anyFetched) dataStore.stocksUpdatedMs = millis();
   dataStore.version++;
   unlockData();
-  return anyOpen ? 60 * 1000 : 30 * 60 * 1000;
+
+  uint32_t wait = stocksWait(fresh, anyOpen), now = millis();
+  // (After a retry, the check of all of them stays when it was, unless it's now due sooner.)
+  if (all || (int32_t)(now + wait - nextAll) < 0) nextAll = now + wait;
+  int32_t left = (int32_t)(nextAll - now);
+  wait = left > 0 ? left : 0;
+  return anyFailed ? min(wait, (uint32_t)(2 * 60 * 1000)) : wait;
 }
 
 // Compares the last two fetches of each game that was live and decides what to celebrate:
@@ -251,6 +283,7 @@ static void dataTask(void*) {
   uint32_t nextStocks = 0, nextSports = 0, nextMarkets = 0, nextWeather = 0, nextMovers = 0, nextFlight = 0;
   String lastWeatherKey;
   for (;;) {
+    netBeat();
     if (WiFi.status() == WL_CONNECTED) {
       bool force = refreshRequested;
       refreshRequested = false;
@@ -269,7 +302,7 @@ static void dataTask(void*) {
       unlockData();
 
       uint32_t now = millis();
-      if (stocksOn && (force || (int32_t)(now - nextStocks) >= 0)) nextStocks = millis() + refreshStocks();
+      if (stocksOn && (force || (int32_t)(now - nextStocks) >= 0)) nextStocks = millis() + refreshStocks(force);
       if (sportsOn && (force || (int32_t)(now - nextSports) >= 0)) nextSports = millis() + refreshSports();
       if (marketsOn && (force || (int32_t)(now - nextMarkets) >= 0)) nextMarkets = millis() + refreshMarketSessions();
       if (moversOn && (force || (int32_t)(now - nextMovers) >= 0)) nextMovers = millis() + refreshMovers();

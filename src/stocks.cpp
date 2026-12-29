@@ -125,6 +125,8 @@ static bool fetchYahoo(const String& symbol, StockQuote& q) {
   if (extended && latest >= 0 && !q.marketOpen && latestExt)
     price = result["indicators"]["quote"][0]["close"][latest].as<float>();
   q.extendedOpen = extended && !q.marketOpen && now >= preAt && now < postEnd && latestExt;
+  q.openAt = openAt;
+  q.preAt = preAt;
   q.price = price;
   q.change = price - prev;
   q.changePct = prev ? (q.change / prev) * 100 : 0;

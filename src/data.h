@@ -16,6 +16,11 @@ struct StockQuote {
   bool extendedOpen = false; // pre-market or after-hours trading is under way ("Pre-market and
                              // after-hours" on; the price is then the latest extended-hours price)
   bool ok = false;     // false until the first successful fetch
+  uint32_t fetchedMs = 0;  // when it was last fetched (millis): an old one is marked (quoteOld, screens.cpp)
+  bool failed = false;     // the last fetch failed (the rest is then from the last good one)
+  // When the regular session and pre-market open (UTC, 0 = unknown; preAt = openAt when
+  // "Pre-market and after-hours" is off): prices are checked right then (openpolicy.h).
+  int64_t openAt = 0, preAt = 0;
   // Sparkline: the latest session (or the last one, while closed) in SPARK_COLS columns
   // of equal time, each holding the last price in it. NAN = no price yet (later in the day).
   static const int SPARK_COLS = 20;
